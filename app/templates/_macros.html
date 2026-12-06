@@ -1,0 +1,7 @@
+{# "Cancel" button: opens the service's own site (or a web search) in a new tab #}
+{% macro cancel_button(name) -%}
+{% set link = cancel_link(name) %}
+<a class="cancel-link" href="{{ link.url }}" target="_blank" rel="noopener noreferrer"
+   title="{% if link.official %}Opens the official {{ name }} website: sign in there to cancel{% else %}Not a service we know: searches the web for how to cancel {{ name }}{% endif %}">
+  Cancel<span aria-hidden="true"> ↗</span><span class="sr-only"> {{ name }} (opens in a new tab)</span></a>
+{%- endmacro %}

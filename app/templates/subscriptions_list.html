@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import cancel_button with context %}
 {% block title %}Subscriptions · Subscription Detective{% endblock %}
 
 {% block content %}
@@ -47,9 +48,10 @@
         <td class="num">{{ row.monthly | money }}</td>
         <td>{{ row.next | nice_date }}</td>
         <td class="actions">
+          {{ cancel_button(row.sub.name) }}
           <a href="/subscriptions/{{ row.sub.id }}/edit">Edit</a>
           <form method="post" action="/subscriptions/{{ row.sub.id }}/delete" class="inline"
-                data-confirm="Delete {{ row.sub.name }}? This cannot be undone."
+                data-confirm="Delete {{ row.sub.name }} from this app? This does not cancel it with the provider."
                 onsubmit="return confirm(this.dataset.confirm)">
             <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
             <button type="submit" class="link-button danger">Delete</button>

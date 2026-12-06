@@ -53,3 +53,15 @@ def test_dashboard_reminders_have_cancel_links(alice, db_session):
     assert "Opens the official Spotify website" in page
     assert "https://duckduckgo.com/?q=how+to+cancel+StreamBox+subscription" in page
     assert page.count('class="cancel-link"') == 2
+
+
+def test_subscription_list_rows_have_cancel_links(alice):
+    alice.post("/api/subscriptions", json={"name": "Netflix", "cost": "15.49", "billing_cycle": "monthly",
+                                           "next_payment": "2026-12-20"})
+    alice.post("/api/subscriptions", json={"name": "Zzyzx Club", "cost": "5", "billing_cycle": "monthly",
+                                           "next_payment": "2026-12-20"})
+    page = alice.get("/subscriptions").text
+    assert page.count('class="cancel-link"') == 2
+    assert 'href="https://www.netflix.com/cancelplan"' in page
+    assert "how+to+cancel+Zzyzx+Club+subscription" in page
+    assert "This does not cancel it with the provider" in page      # Delete only removes it here

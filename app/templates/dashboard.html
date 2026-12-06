@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import cancel_button with context %}
 {% block title %}Dashboard · Subscription Detective{% endblock %}
 
 {% block content %}
@@ -34,10 +35,7 @@
         {% if r.kind == 'big' %}<span class="tag">{{ r.payment.subscription.billing_cycle }}</span>{% endif %}
       </span>
       <strong class="num">{{ r.payment.amount | money }}</strong>
-      {% set link = cancel_link(r.payment.subscription.name) %}
-      <a class="cancel-link" href="{{ link.url }}" target="_blank" rel="noopener noreferrer"
-         title="{% if link.official %}Opens the official {{ r.payment.subscription.name }} website: sign in there to cancel{% else %}Not a service we know: searches the web for how to cancel {{ r.payment.subscription.name }}{% endif %}">
-        Cancel<span aria-hidden="true"> ↗</span><span class="sr-only"> {{ r.payment.subscription.name }} (opens in a new tab)</span></a>
+      {{ cancel_button(r.payment.subscription.name) }}
     </li>
     {% endfor %}
   </ul>

@@ -14,6 +14,7 @@ from app.db import get_db
 from app.deps import get_today, require_web_user
 from app.models import Subscription, User
 from app.security import read_form
+from app.services import notifications
 from app.services import subscriptions as service
 from app.web.templating import flash, render
 
@@ -52,6 +53,7 @@ def _form_page(request, db, user, *, values, errors, sub=None, status_code=200):
 def list_page(request: Request, sort: str = "name", q: str = "",
               user: User = Depends(require_web_user), db: Session = Depends(get_db),
               today: date = Depends(get_today)):
+    notifications.refresh(db, user, today)       # changes to subscriptions update the reminders
     rows = []
     for sub in service.list_subscriptions(db, user):
         if q and q.lower() not in sub.name.lower() and q.lower() not in sub.category.lower():

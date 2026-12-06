@@ -9,6 +9,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
+from app.services import notifications
 from app.api.schemas import (BudgetIn, BudgetOut, BudgetStatusOut, CalendarDayOut, CalendarOut,
                              CashFlowMonthOut, PaymentOut, ReminderOut)
 from app.core import analytics
@@ -57,7 +58,7 @@ def reminders(user: User = Depends(require_api_user), db: Session = Depends(get_
         ReminderOut(date=r.payment.date, days_left=r.days_left, kind=r.kind,
                     subscription_id=r.payment.subscription.id, name=r.payment.subscription.name,
                     amount=r.payment.amount)
-        for r in analytics.renewal_reminders(list_subscriptions(db, user), today)
+        for r in notifications.reminders_for(user, list_subscriptions(db, user), today)
     ]
 
 

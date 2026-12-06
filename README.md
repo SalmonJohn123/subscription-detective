@@ -15,6 +15,7 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 | 3 | Renewals, calendar, budget, charts | Done |
 | 4 | CSV import / export | Done |
 | 5 | Email scan (last 30 days) | Done |
+| 6 | Reminder notifications (in the app and by email) | Done |
 
 ## Getting started (Windows, PowerShell)
 
@@ -49,8 +50,12 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
   suggests a category ("amazon" -> Amazon Music, Amazon Prime, ...).
 - Dashboard: monthly and yearly totals, spending by category, payments due this week.
   Payment dates in the past roll forward to the next renewal automatically.
-- Renewal reminders: anything due within 3 days, plus a 30-day heads-up for
-  yearly and quarterly renewals (the big, easy-to-forget charges).
+- Renewal reminders: anything due within 1, 3 or 7 days (your choice), plus a 30-day
+  heads-up for yearly and quarterly renewals (the big, easy-to-forget charges).
+- Notifications: a bell in the top bar counts new reminders; the Notifications page
+  lists them with Cancel and Edit buttons. Switch on **reminder emails** under
+  **Settings** to get one email whenever there is something new (never the same
+  reminder twice). See [Reminder emails](#reminder-emails).
 - Budget: set a monthly budget under **Settings**; the dashboard shows how much
   of it you use (warning at 80%, alert above 100%).
 - Charts: what is actually charged in each of the next 12 months, with the
@@ -95,6 +100,30 @@ Gmail lets each user spend 6,000 quota units a minute (one whole email costs 60)
 the scan searches on Gmail's side, downloads at most 50 emails (one per kind of
 message), and paces its requests. A scan takes up to about a minute and a half.
 
+## Reminder emails
+
+The server checks for reminders when it starts and then every hour. Without a mail
+server, emails are saved as `.eml` files in `instance/outbox` (double-click one to
+open it), so you can try everything without sending real email.
+
+To really send them, set these before starting the server, for example with Gmail
+(create an [app password](https://myaccount.google.com/apppasswords) for it):
+
+```powershell
+$env:SD_SMTP_HOST = "smtp.gmail.com"
+$env:SD_SMTP_USER = "you@gmail.com"
+$env:SD_SMTP_PASSWORD = "the 16-character app password"
+.venv\Scripts\python.exe -m uvicorn app.main:app
+```
+
+The password is read from the environment only; it is never stored or shown. To run
+the reminder job without the server (Windows Task Scheduler, cron, a hosting
+platform's scheduled job), use the command below. Running it twice sends nothing twice.
+
+```powershell
+.venv\Scripts\python.exe -m app.reminders
+```
+
 ## Using the API
 
 Everything the web pages do is also available as JSON. Open `/docs`, call
@@ -111,7 +140,11 @@ browser keeps the session cookie for the other calls.
 | GET | `/api/summary?days=7` | Totals, categories, upcoming payments |
 | GET | `/api/categories/suggest?name=...` | Category suggestion for a name |
 | GET, PUT | `/api/budget` | Read / set the monthly budget (`null` removes it) |
-| GET | `/api/reminders` | Upcoming renewals worth a reminder |
+| GET | `/api/reminders` | Upcoming renewals worth a reminder (uses your reminder settings) |
+| GET | `/api/notifications` | Your reminders and how many are unread |
+| POST | `/api/notifications/read` | Mark some (`ids`) or all reminders as read |
+| GET, PUT | `/api/notifications/settings` | Reminder settings: email, days before, heads-up |
+| POST | `/api/notifications/test-email` | Send a test email to your address |
 | GET | `/api/calendar?month=2026-12` | Payments in one month, by day |
 | GET | `/api/cashflow?months=12` | What is charged in each coming month |
 | GET | `/api/calendar.ics?alarm_days=3` | Calendar file for the next 12 months |
@@ -151,6 +184,8 @@ app/
     csv_transfer.py   CSV export, and import with preview
     mailbox.py     read-only IMAP fetch for Gmail / Yahoo / iCloud / AOL, scan rate limit
     gmail_api.py   Sign in with Google (OAuth) and the Gmail API, paced to Gmail's quota
+    notifications.py  reminders: making them (never twice), the bell, digest emails
+    mailer.py      sending email: SMTP, or .eml files in instance/outbox
     scan_review.py    compares scan results with your list (new / already tracked / cancelled)
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages, template helpers, SVG chart geometry (charts.py)
@@ -161,7 +196,8 @@ app/
   models.py      database tables (SQLAlchemy)
   db.py          database connection
   config.py      settings
-  main.py        creates the FastAPI app
+  main.py        creates the FastAPI app (and the hourly reminder job)
+  reminders.py   "python -m app.reminders": run the reminder job once
 tests/           pytest test suite
 examples/        a sample CSV and a sample mailbox to try import and email scan with
 instance/        local database and secret key (created on first run, not in Git)
@@ -180,6 +216,9 @@ instance/        local database and secret key (created on first run, not in Git
 - **Charts without a library.** Python computes the bar positions and the page
   draws plain SVG, so nothing is loaded from the internet and every number is
   also available as a table.
+- **Old databases are upgraded in place.** When the app starts, new tables are
+  created and new columns are added to existing tables (never renamed or removed),
+  so an existing `instance/app.db` keeps all its data.
 - **Stored dates are anchors.** A subscription keeps its original due date;
   upcoming dates are calculated from it, so a date in the past never needs
   updating and month-end dates never drift.
@@ -198,6 +237,9 @@ instance/        local database and secret key (created on first run, not in Git
 - CSV export puts a `'` in front of cells starting with `=`, `+`, `-` or `@`, so a
   spreadsheet shows them as text instead of running them as formulas. Import
   removes it again. Uploads are limited to 1 MB and 1,000 rows.
+- Reminder emails: the SMTP password comes only from an environment variable. Emails
+  are built with Python's `EmailMessage`, which rejects line breaks in headers, and
+  names are HTML-escaped in the email body.
 - Email scan:
   - The app password is used for one scan and never saved or logged; you can
     revoke it in your email account at any time.
@@ -221,3 +263,8 @@ instance/        local database and secret key (created on first run, not in Git
 | `SD_DATABASE_URL` | `sqlite:///instance/app.db` | Where data is stored |
 | `SD_SECRET_KEY` | random, saved in `instance/secret_key` | Signs login cookies |
 | `SD_GOOGLE_CLIENT_FILE` | `instance/google_client.json` | OAuth client for Sign in with Google |
+| `SD_SMTP_HOST`, `SD_SMTP_PORT` | none, `587` | Mail server for reminder emails (465 = SSL) |
+| `SD_SMTP_USER`, `SD_SMTP_PASSWORD` | none | Mail server sign-in |
+| `SD_MAIL_FROM` | `SD_SMTP_USER` | Sender address of reminder emails |
+| `SD_BASE_URL` | `http://127.0.0.1:8000` | The app's address, for links in emails |
+| `SD_REMINDER_INTERVAL_MINUTES` | `60` | How often the server checks reminders (`0` = never) |

@@ -38,6 +38,21 @@ class Settings:
     # in the email scan). None or a missing file simply hides that option.
     google_client_file: Path | None = None
 
+    # Reminder emails. With an SMTP server they are really sent; without one they are
+    # saved as .eml files in outbox_dir (open them with any mail app); with neither
+    # (tests) they are only kept in memory.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    mail_from: str | None = None
+    outbox_dir: Path | None = None
+    # Address of the app, used for links inside emails
+    base_url: str = "http://127.0.0.1:8000"
+    # How often the server checks for reminders to send; 0 = never (tests, or when an
+    # outside scheduler runs "python -m app.reminders" instead)
+    reminder_interval_minutes: int = 0
+
 
 def load_settings() -> Settings:
     INSTANCE_DIR.mkdir(parents=True, exist_ok=True)
@@ -45,4 +60,12 @@ def load_settings() -> Settings:
         database_url=os.environ.get("SD_DATABASE_URL", f"sqlite:///{INSTANCE_DIR / 'app.db'}"),
         secret_key=os.environ.get("SD_SECRET_KEY") or _load_or_create_secret_key(INSTANCE_DIR),
         google_client_file=Path(os.environ.get("SD_GOOGLE_CLIENT_FILE") or INSTANCE_DIR / "google_client.json"),
+        smtp_host=os.environ.get("SD_SMTP_HOST") or None,
+        smtp_port=int(os.environ.get("SD_SMTP_PORT") or 587),
+        smtp_user=os.environ.get("SD_SMTP_USER") or None,
+        smtp_password=os.environ.get("SD_SMTP_PASSWORD") or None,
+        mail_from=os.environ.get("SD_MAIL_FROM") or None,
+        outbox_dir=INSTANCE_DIR / "outbox",
+        base_url=(os.environ.get("SD_BASE_URL") or "http://127.0.0.1:8000").rstrip("/"),
+        reminder_interval_minutes=int(os.environ.get("SD_REMINDER_INTERVAL_MINUTES") or 60),
     )

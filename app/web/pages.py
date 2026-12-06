@@ -13,6 +13,7 @@ from app.core.samples import sample_subscriptions
 from app.db import get_db
 from app.deps import current_user, get_today
 from app.models import User
+from app.services import notifications
 from app.services.subscriptions import list_subscriptions
 from app.web.charts import cash_flow_chart
 from app.web.templating import render
@@ -43,11 +44,12 @@ def home(request: Request, user: User | None = Depends(current_user),
          db: Session = Depends(get_db), today: date = Depends(get_today)):
     if user is None:
         return render(request, "home.html", spending_overview(sample_subscriptions(), SAMPLE_TODAY))
+    notifications.refresh(db, user, today)       # so the bell is up to date
     subs = list_subscriptions(db, user)
     context = spending_overview(subs, today)
     context.update({
         "budget": analytics.budget_status(subs, user.monthly_budget),
-        "reminders": analytics.renewal_reminders(subs, today),
+        "reminders": notifications.reminders_for(user, subs, today),
         "chart": cash_flow_chart(analytics.monthly_cash_flow(subs, today, 12), user.monthly_budget),
     })
     return render(request, "dashboard.html", context, user=user)

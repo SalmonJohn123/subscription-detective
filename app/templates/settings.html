@@ -25,5 +25,45 @@
       <a href="/">Cancel</a>
     </div>
   </form>
+
+  <h2 id="reminders" class="settings-section">Reminders</h2>
+  <p class="muted small">
+    Reminders appear under the bell in the top bar, and can also be emailed to you.
+  </p>
+  <form method="post" action="/settings/reminders" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label>Remind me
+      <select name="remind_days" class="{{ 'invalid' if reminder_errors.remind_days }}">
+        {% for d in day_choices %}
+        <option value="{{ d }}" {% if d|string == reminder.remind_days|string %}selected{% endif %}>{{ d }} day{{ '' if d == 1 else 's' }} before each payment</option>
+        {% endfor %}
+      </select>
+      {% if reminder_errors.remind_days %}<small class="field-error">{{ reminder_errors.remind_days }}</small>{% endif %}
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" name="remind_big" value="1" {% if reminder.remind_big %}checked{% endif %}>
+      Also a 30-day heads-up before yearly and quarterly renewals
+    </label>
+    <label>Email address
+      <input name="email" type="email" value="{{ reminder.email }}" autocomplete="email" placeholder="you@example.com"
+             class="{{ 'invalid' if reminder_errors.email }}">
+      {% if reminder_errors.email %}<small class="field-error">{{ reminder_errors.email }}</small>{% endif %}
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" name="remind_email" value="1" {% if reminder.remind_email %}checked{% endif %}>
+      Email me my reminders (one email when there is something new)
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="button">Save reminders</button>
+    </div>
+  </form>
+  {% if user.email %}
+  <form method="post" action="/settings/reminders/test" class="form-actions spaced">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <button type="submit" class="button secondary">Send a test email</button>
+    <small class="muted">to {{ user.email }}</small>
+  </form>
+  {% endif %}
+  <p class="small muted spaced">{{ mail_mode }}</p>
 </section>
 {% endblock %}

@@ -8,7 +8,9 @@ Then open http://127.0.0.1:8000 (web pages) or http://127.0.0.1:8000/docs (API).
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 
@@ -20,18 +22,38 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import __version__
-from app.api import auth, health, insights, scan, subscriptions, transfer
+from app.api import auth, health, insights, notifications, scan, subscriptions, transfer
 from app.config import Settings, load_settings
 from app.db import init_db, make_engine, make_session_factory
 from app.deps import LoginRequired, login_redirect_url
 from app.models import User
+from app.services import notifications as reminder_service
 from app.services.mailbox import ScanThrottle
-from app.web import auth_pages, insight_pages, pages, scan_pages, subscription_pages, transfer_pages
+from app.services.mailer import make_mailer
+from app.web import (auth_pages, insight_pages, notification_pages, pages, scan_pages, subscription_pages,
+                     transfer_pages)
 from app.web.templating import render
 
 APP_DIR = Path(__file__).resolve().parent
 
 SESSION_DAYS = 14
+
+log = logging.getLogger("subscription_detective")
+
+
+async def reminder_loop(app: FastAPI, interval_minutes: int) -> None:
+    """While the server runs: make reminders and send reminder emails every so often."""
+    while True:
+        try:
+            report = await asyncio.to_thread(
+                reminder_service.run_all, app.state.session_factory, app.state.today(),
+                app.state.mailer, app.state.settings.base_url)
+            if report.created or report.emailed or report.errors:
+                log.warning("Reminders: %d new, %d emailed, problems: %s", report.created, report.emailed,
+                            "; ".join(report.errors) or "none")
+        except Exception:                     # never let one bad run stop the loop
+            log.exception("Reminder run failed")
+        await asyncio.sleep(interval_minutes * 60)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,8 +64,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         init_db(engine)          # runs once when the server starts
+        task = None
+        if settings.reminder_interval_minutes > 0:
+            task = asyncio.create_task(reminder_loop(app, settings.reminder_interval_minutes))
         yield
-        engine.dispose()         # runs once when the server stops
+        if task:                 # runs once when the server stops
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        engine.dispose()
 
     app = FastAPI(
         title=settings.app_name,
@@ -59,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = make_session_factory(engine)
     app.state.today = date.today          # tests swap this to pretend it is another day
     app.state.scan_throttle = ScanThrottle()   # limits mailbox sign-ins per user
+    app.state.mailer = make_mailer(settings)   # sends (or saves) reminder emails
 
     # Signed session cookie: remembers who is logged in. The cookie is signed with
     # the secret key, so users can read it but cannot change it (e.g. to another user_id).
@@ -87,8 +117,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
     for router in (health.router, auth.router, subscriptions.router, insights.router, transfer.router,
-                   scan.router, pages.router, auth_pages.router, subscription_pages.router,
-                   insight_pages.router, transfer_pages.router, scan_pages.router):
+                   scan.router, notifications.router, pages.router, auth_pages.router, subscription_pages.router,
+                   insight_pages.router, transfer_pages.router, scan_pages.router, notification_pages.router):
         app.include_router(router)
     return app
 

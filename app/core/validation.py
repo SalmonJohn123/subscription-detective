@@ -99,3 +99,19 @@ def parse_month(text) -> tuple[int, int]:
     if not (2000 <= year <= 2100 and 1 <= month <= 12):
         raise ValueError("Month must be between 2000-01 and 2100-12.")
     return year, month
+
+
+MAX_EMAIL_LENGTH = 254
+
+
+def parse_email(value) -> str | None:
+    """An email address for reminders: empty means "none" (None). A simple check
+    (something@something.something, no spaces); the real test is whether mail arrives."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    local, at, domain = text.rpartition("@")
+    if (len(text) > MAX_EMAIL_LENGTH or not at or not local or "@" in local or "." not in domain.strip(".")
+            or domain.startswith(".") or domain.endswith(".") or any(ch.isspace() or ch in "<>,;\"()[]" for ch in text)):
+        raise ValueError("Enter a valid email address, e.g. you@example.com.")
+    return local + "@" + domain.lower()          # the domain part is not case-sensitive

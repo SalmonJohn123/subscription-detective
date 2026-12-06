@@ -1,4 +1,4 @@
-"""Calendar page, calendar file download, and settings (monthly budget)."""
+"""Calendar page, calendar file download, and settings (monthly budget, reminders)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from app.db import get_db
 from app.deps import get_today, require_web_user
 from app.models import User
 from app.security import read_form
+from app.services import notifications
+from app.services.mailer import MailError
 from app.services.subscriptions import list_subscriptions
 from app.services.users import set_budget
 from app.web.templating import flash, render
@@ -59,13 +61,24 @@ def calendar_download(alarm_days: int = 3, user: User = Depends(require_web_user
     return ics_response(list_subscriptions(db, user), today, alarm_days)
 
 
+def _settings_page(request, db, user, *, budget_value=None, budget_error=None, reminder_form=None,
+                   reminder_errors=None, status_code=200):
+    budget = user.monthly_budget
+    if budget_value is None:
+        budget_value = f"{budget:.2f}" if budget is not None else ""
+    reminder_form = reminder_form or {"email": user.email or "", "remind_email": user.remind_email,
+                                      "remind_days": user.remind_days, "remind_big": user.remind_big}
+    return render(request, "settings.html", {
+        "budget_value": budget_value, "error": budget_error,
+        "status": analytics.budget_status(list_subscriptions(db, user), budget),
+        "reminder": reminder_form, "reminder_errors": reminder_errors or {},
+        "day_choices": notifications.DAY_CHOICES, "mail_mode": request.app.state.mailer.description,
+    }, user=user, status_code=status_code)
+
+
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
-    budget = user.monthly_budget
-    return render(request, "settings.html", {
-        "budget_value": f"{budget:.2f}" if budget is not None else "", "error": None,
-        "status": analytics.budget_status(list_subscriptions(db, user), budget),
-    }, user=user)
+    return _settings_page(request, db, user)
 
 
 @router.post("/settings/budget", response_class=HTMLResponse)
@@ -74,10 +87,34 @@ async def save_budget(request: Request, user: User = Depends(require_web_user), 
     try:
         set_budget(db, user, form.get("monthly_budget", ""))
     except ValueError as error:
-        return render(request, "settings.html", {
-            "budget_value": form.get("monthly_budget", ""), "error": str(error),
-            "status": analytics.budget_status(list_subscriptions(db, user), user.monthly_budget),
-        }, user=user, status_code=400)
+        return _settings_page(request, db, user, budget_value=form.get("monthly_budget", ""),
+                              budget_error=str(error), status_code=400)
     flash(request, "Budget removed." if user.monthly_budget is None
           else f"Monthly budget set to ${user.monthly_budget:,.2f}.")
     return RedirectResponse("/", status_code=303)
+
+
+@router.post("/settings/reminders", response_class=HTMLResponse)
+async def save_reminders(request: Request, user: User = Depends(require_web_user),
+                         db: Session = Depends(get_db), today: date = Depends(get_today)):
+    form = await read_form(request)
+    values = {"email": form.get("email", ""), "remind_email": form.get("remind_email") == "1",
+              "remind_days": form.get("remind_days", "3"), "remind_big": form.get("remind_big") == "1"}
+    errors = notifications.update_settings(db, user, **values)
+    if errors:
+        return _settings_page(request, db, user, reminder_form=values, reminder_errors=errors, status_code=400)
+    notifications.refresh(db, user, today)
+    flash(request, "Reminder settings saved." + (f" Reminder emails go to {user.email}." if user.remind_email else ""))
+    return RedirectResponse("/settings#reminders", status_code=303)
+
+
+@router.post("/settings/reminders/test")
+async def send_test(request: Request, user: User = Depends(require_web_user)):
+    await read_form(request)                       # checks the CSRF token
+    try:
+        notifications.send_test_email(user, request.app.state.mailer, request.app.state.settings.base_url)
+    except MailError as error:
+        flash(request, str(error), kind="error")
+    else:
+        flash(request, f"Test email sent to {user.email}. {request.app.state.mailer.description}")
+    return RedirectResponse("/settings#reminders", status_code=303)

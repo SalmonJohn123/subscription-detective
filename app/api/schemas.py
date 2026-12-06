@@ -108,7 +108,7 @@ class BudgetOut(BaseModel):
 class ReminderOut(BaseModel):
     date: date
     days_left: int
-    kind: str = Field(description="soon (within 3 days) or big (yearly / quarterly renewal within 30 days)")
+    kind: str = Field(description="soon (within your reminder days) or big (yearly / quarterly renewal within 30 days)")
     subscription_id: int
     name: str
     amount: Decimal
@@ -180,3 +180,31 @@ class ScanOut(BaseModel):
     emails_checked: int
     since: date
     suggestions: list[ScanSuggestionOut]
+
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str = Field(description="soon (N days before) or big (30-day heads-up for a yearly / quarterly renewal)")
+    subscription_id: int
+    name: str
+    due_date: date
+    days_left: int
+    amount: Decimal
+    unread: bool
+    emailed: bool
+
+
+class NotificationListOut(BaseModel):
+    unread: int
+    notifications: list[NotificationOut]
+
+
+class MarkReadIn(BaseModel):
+    ids: list[int] | None = Field(default=None, description="Leave out to mark all as read")
+
+
+class ReminderSettings(BaseModel):
+    email: str | None = Field(default=None, description="Where reminder emails go (empty = none)")
+    remind_email: bool = Field(default=False, description="Email reminders as well as showing them in the app")
+    remind_days: int = Field(default=3, description="Days before each payment: 1, 3 or 7")
+    remind_big: bool = Field(default=True, description="30-day heads-up before yearly / quarterly renewals")

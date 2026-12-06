@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import cancel_button with context %}
+{% block title %}Notifications · Subscription Detective{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Notifications</h1>
+  <a class="button secondary" href="/settings#reminders">Reminder settings</a>
+</div>
+<p class="muted">
+  Reminders before your payments{% if user.remind_email and user.email %}, also emailed to {{ user.email }}{% endif %}.
+  {{ user.remind_days }} day{{ '' if user.remind_days == 1 else 's' }} before each payment{% if user.remind_big %},
+  plus a 30-day heads-up for yearly and quarterly renewals{% endif %}.
+</p>
+
+{% if not items %}
+<section class="card empty">
+  <p>No reminders yet.</p>
+  <p class="muted small">They appear here when a payment is coming up.</p>
+</section>
+{% else %}
+<ul class="notification-list">
+  {% for item in items %}
+  {% set n = item.n %}
+  <li class="card notification {{ 'is-new' if item.new }} {{ 'is-past' if item.days_left < 0 }}">
+    <div class="notification-main">
+      <div>
+        {% if item.new %}<span class="status status-new">New</span>{% endif %}
+        {% if n.kind == 'big' %}<span class="tag">Heads-up</span>{% endif %}
+        <strong>{{ n.subscription.name }}</strong>
+        {% if item.days_left >= 0 %}renews {{ item.when }}{% else %}renewed{% endif %}
+      </div>
+      <div class="small muted">
+        {{ n.amount | money }} on {{ n.due_date | nice_date }}
+        {% if n.kind == 'big' %}· {{ n.subscription.billing_cycle }} renewal{% endif %}
+        {% if n.emailed_at %}· emailed{% endif %}
+      </div>
+    </div>
+    {% if item.days_left >= 0 %}
+    <div class="notification-actions">
+      {{ cancel_button(n.subscription.name) }}
+      <a href="/subscriptions/{{ n.subscription.id }}/edit">Edit</a>
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

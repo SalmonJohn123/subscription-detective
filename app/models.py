@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -38,9 +38,19 @@ class User(Base):
     monthly_budget_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
-    # Deleting a user also deletes their subscriptions
+    # Reminder settings. New columns get a server_default so they can be added to
+    # an existing database (see db.add_missing_columns).
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    remind_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    remind_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")      # days before a payment
+    remind_big: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")    # 30-day heads-up
+
+    # Deleting a user also deletes their subscriptions and notifications
     subscriptions: Mapped[list[Subscription]] = relationship(
         back_populates="user", cascade="all, delete-orphan", order_by="Subscription.name"
+    )
+    notifications: Mapped[list[Notification]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
 
     @property
@@ -74,6 +84,9 @@ class Subscription(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
     user: Mapped[User] = relationship(back_populates="subscriptions")
+    notifications: Mapped[list[Notification]] = relationship(
+        back_populates="subscription", cascade="all, delete-orphan", passive_deletes=True
+    )
 
     @property
     def cost(self) -> Decimal:
@@ -87,3 +100,34 @@ class Subscription(Base):
         """Always use this to change the name, so name_key stays in sync."""
         self.name = name
         self.name_key = name.lower()
+
+
+class Notification(Base):
+    """One reminder about one upcoming payment ("Netflix renews tomorrow").
+
+    Created at most once per subscription, payment date and kind, so running the
+    reminder job again never repeats a reminder or an email."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("subscription_id", "due_date", "kind", name="uq_notification_once"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    subscription_id: Mapped[int] = mapped_column(ForeignKey("subscriptions.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))            # "soon" or "big" (yearly / quarterly heads-up)
+    due_date: Mapped[date] = mapped_column(Date)
+    amount_cents: Mapped[int] = mapped_column(Integer)       # the price when the reminder was made
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="notifications")
+    subscription: Mapped[Subscription] = relationship(back_populates="notifications")
+
+    @property
+    def amount(self) -> Decimal:
+        return (Decimal(self.amount_cents) / 100).quantize(Decimal("0.01"))
+
+    @property
+    def unread(self) -> bool:
+        return self.read_at is None

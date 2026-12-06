@@ -398,3 +398,24 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .inline-fields { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .or-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0; color: var(--muted); font-size: 13px; }
 .or-divider::before, .or-divider::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+
+/* Bell in the top bar, with the number of unread reminders */
+.bell { position: relative; display: inline-flex; align-items: center; padding: 2px; }
+.bell-count {
+  position: absolute; top: -6px; right: -9px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700;
+  line-height: 18px; text-align: center; border: 2px solid var(--surface, #fff);
+}
+
+/* Checkbox rows in forms */
+.form label.checkbox { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.form label.checkbox input { width: auto; }
+
+/* Notifications page */
+.notification-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.notification { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 18px; }
+.notification.is-new { border-left: 4px solid var(--accent); }
+.notification.is-past { opacity: .7; }
+.notification-main { display: grid; gap: 4px; }
+.notification-actions { display: flex; align-items: center; gap: 14px; }
+.settings-section { border-top: 1px solid var(--border); padding-top: 22px; margin-top: 26px; }

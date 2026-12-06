@@ -17,6 +17,7 @@ from app.core.billing import to_money
 from app.core.service_links import cancel_link
 from app.models import User
 from app.security import csrf_token
+from app.services.notifications import unread_count
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -58,7 +59,11 @@ def pop_flashes(request: Request) -> list[list[str]]:
 
 def render(request: Request, template: str, context: dict | None = None,
            user: User | None = None, status_code: int = 200):
-    """Render a page. Every page gets the signed-in user and any flash messages."""
-    full_context = {"user": user, "flashes": pop_flashes(request)}
+    """Render a page. Every page gets the signed-in user, any flash messages and,
+    for the bell in the top bar, the number of unread reminders."""
+    full_context = {"user": user, "flashes": pop_flashes(request), "unread_notifications": 0}
+    if user is not None:
+        with request.app.state.session_factory() as db:
+            full_context["unread_notifications"] = unread_count(db, user)
     full_context.update(context or {})
     return templates.TemplateResponse(request, template, full_context, status_code=status_code)

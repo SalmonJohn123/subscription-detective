@@ -127,3 +127,18 @@ class CalendarOut(BaseModel):
 class CashFlowMonthOut(BaseModel):
     month: str
     amount: Decimal
+
+
+class ImportRowOut(BaseModel):
+    line: int
+    status: str = Field(description="new, update, skip (name exists, mode=skip) or error")
+    name: str
+    category: str
+    errors: dict[str, str]
+
+
+class ImportReportOut(BaseModel):
+    applied: bool = Field(description="false for a dry run: nothing was changed")
+    counts: dict[str, int]
+    ignored_columns: list[str]
+    rows: list[ImportRowOut]

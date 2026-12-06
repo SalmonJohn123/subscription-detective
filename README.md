@@ -13,8 +13,8 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 | 1 | Project skeleton, database, core logic, home page | Done |
 | 2 | Sign-in, multiple users, manage subscriptions | Done |
 | 3 | Renewals, calendar, budget, charts | Done |
-| 4 | CSV import / export | Next |
-| 5 | Email scan API (last 30 days) | Planned |
+| 4 | CSV import / export | Done |
+| 5 | Email scan API (last 30 days) | Next |
 
 ## Getting started (Windows, PowerShell)
 
@@ -57,6 +57,12 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
   budget line, hover details, and a table view.
 - Calendar: a month grid of payments, and a `.ics` download (with reminders
   1, 3 or 7 days before) for Google Calendar, Apple Calendar or Outlook.
+- Cancel buttons: open the official account page of 100+ known services
+  (or a web search for unknown ones) to cancel there.
+- CSV export and import: download everything for Excel / Google Sheets, or add
+  many subscriptions at once. Import shows a preview first (new / update / skip /
+  error per row) and saves only after you confirm. Try it with
+  [`examples/sample-import.csv`](examples/sample-import.csv).
 
 ## Using the API
 
@@ -78,6 +84,8 @@ browser keeps the session cookie for the other calls.
 | GET | `/api/calendar?month=2026-12` | Payments in one month, by day |
 | GET | `/api/cashflow?months=12` | What is charged in each coming month |
 | GET | `/api/calendar.ics?alarm_days=3` | Calendar file for the next 12 months |
+| GET | `/api/export.csv` | All subscriptions as CSV |
+| POST | `/api/import?mode=skip&dry_run=true` | Upload a CSV: check it (dry run) or import it |
 
 ## Running the tests
 
@@ -97,10 +105,13 @@ app/
     categories.py  standard categories and auto-detection of known services
     validation.py  input checks shared by forms, API and importers
     ics.py         calendar (.ics) file export
+    csv_format.py  reading / writing CSV files (flexible headers, dates, formula protection)
+    service_links.py  official account pages for the Cancel buttons
     samples.py     the six benchmark subscriptions
   services/      Operations shared by the web pages and the API
     users.py       accounts and sign-in
     subscriptions.py  validated create / update / delete, always per user
+    csv_transfer.py   CSV export, and import with preview
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages, template helpers, SVG chart geometry (charts.py)
   templates/     Jinja2 page templates
@@ -112,6 +123,7 @@ app/
   config.py      settings
   main.py        creates the FastAPI app
 tests/           pytest test suite
+examples/        a sample CSV file to try the import with
 instance/        local database and secret key (created on first run, not in Git)
 ```
 
@@ -143,6 +155,9 @@ instance/        local database and secret key (created on first run, not in Git
   that does not exist.
 - Wrong username and wrong password give the same message, and sign-in redirects
   only go to pages on this site.
+- CSV export puts a `'` in front of cells starting with `=`, `+`, `-` or `@`, so a
+  spreadsheet shows them as text instead of running them as formulas. Import
+  removes it again. Uploads are limited to 1 MB and 1,000 rows.
 
 ## Configuration
 

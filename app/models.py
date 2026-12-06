@@ -77,7 +77,7 @@ class Subscription(Base):
 
     @property
     def cost(self) -> Decimal:
-        return Decimal(self.cost_cents) / 100
+        return (Decimal(self.cost_cents) / 100).quantize(Decimal("0.01"))
 
     @cost.setter
     def cost(self, value: Decimal) -> None:

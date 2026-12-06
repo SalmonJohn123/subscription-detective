@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Import CSV · Subscription Detective{% endblock %}
+
+{% block content %}
+<section class="card narrow wide">
+  <h1>Import from a CSV file</h1>
+  <p class="muted small">
+    Add many subscriptions at once from a spreadsheet (Excel, Google Sheets, Numbers: save or
+    download it as CSV). You will see a preview first; nothing is saved until you confirm.
+  </p>
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+
+  <form method="post" action="/import/preview" enctype="multipart/form-data" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label>CSV file
+      <input type="file" name="file" accept=".csv,text/csv" required>
+    </label>
+    <fieldset class="choice">
+      <legend>If a subscription with the same name already exists</legend>
+      <label><input type="radio" name="mode" value="skip" {% if mode == 'skip' %}checked{% endif %}>
+        Keep mine and skip that row</label>
+      <label><input type="radio" name="mode" value="update" {% if mode == 'update' %}checked{% endif %}>
+        Update it with the values from the file</label>
+    </fieldset>
+    <div class="form-actions">
+      <button type="submit" class="button">Preview import</button>
+      <a href="/subscriptions">Cancel</a>
+    </div>
+  </form>
+
+  <h2>What the file should look like</h2>
+  <p class="small">The first row names the columns; each row after it is one subscription. Up to {{ max_rows }} rows.</p>
+  <div class="table-wrap">
+    <table class="table compact">
+      <thead><tr>{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        <tr><td>Netflix</td><td>15.49</td><td>monthly</td><td></td><td>2026-12-15</td><td></td></tr>
+        <tr><td>Cloud Backup</td><td>99.99</td><td>yearly</td><td>Software</td><td>2027-03-01</td><td>Family plan</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="small hints">
+    <li><strong>Required:</strong> name, cost, billing_cycle (weekly, monthly, quarterly or yearly), next_payment.</li>
+    <li><strong>Optional:</strong> category (leave empty to detect it from the name) and notes.</li>
+    <li>Dates can be 2026-12-15 or 12/15/2026. Similar column names such as "Price" or "Next billing date" also work.</li>
+    <li>For names with accents or Chinese characters, save as <em>CSV UTF-8</em>.</li>
+  </ul>
+  <p><a href="/import/template.csv">Download a template</a>
+    {% if user.subscriptions %} · <a href="/subscriptions/export.csv">Export your current subscriptions</a>{% endif %}</p>
+</section>
+{% endblock %}

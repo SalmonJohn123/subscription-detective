@@ -356,3 +356,27 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   white-space: nowrap;
 }
 .cancel-link:hover { text-decoration: none; background: color-mix(in srgb, var(--danger) 10%, transparent); }
+
+/* ---------- Import / export ---------- */
+.head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.narrow.wide { max-width: 760px; }
+.choice { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; display: grid; gap: 6px; }
+.choice legend { font-weight: 600; font-size: 14px; padding: 0 4px; }
+.choice label { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.choice input { width: auto; }
+.hints { padding-left: 18px; color: var(--muted); }
+.hints li { margin: 3px 0; }
+.status {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.status-new { color: var(--ok); }
+.status-update { color: var(--accent); }
+.status-skip { color: var(--muted); }
+.status-error { color: var(--danger); }
+.row-error td { background: color-mix(in srgb, var(--danger) 5%, transparent); }

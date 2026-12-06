@@ -16,6 +16,7 @@ import hmac
 import secrets
 
 from fastapi import HTTPException, Request
+from starlette.datastructures import FormData
 
 # scrypt cost parameters (n = CPU/memory cost, r = block size, p = parallelism)
 _SCRYPT_N = 2**14
@@ -67,11 +68,17 @@ def csrf_token(request: Request) -> str:
     return token
 
 
-async def read_form(request: Request) -> dict[str, str]:
-    """Read a submitted HTML form and reject it unless its CSRF token is valid."""
+async def read_form_data(request: Request) -> FormData:
+    """Read a submitted HTML form (including file uploads) and reject it unless its CSRF token is valid."""
     form = await request.form()
-    sent = str(form.get("csrf_token", ""))
+    sent = form.get("csrf_token", "")
     expected = request.session.get("csrf", "")
-    if not expected or not hmac.compare_digest(sent, expected):
+    if not isinstance(sent, str) or not expected or not hmac.compare_digest(sent, expected):
         raise HTTPException(status_code=400, detail="Your form expired. Please go back, reload the page and try again.")
+    return form
+
+
+async def read_form(request: Request) -> dict[str, str]:
+    """Like read_form_data, for forms with text fields only: returns {name: value}."""
+    form = await read_form_data(request)
     return {key: str(value) for key, value in form.items() if key != "csrf_token"}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Import preview · Subscription Detective{% endblock %}
+
+{% set labels = {"new": "New", "update": "Update", "skip": "Skip", "error": "Error"} %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Import preview</h1>
+</div>
+<p class="muted">{{ filename }}: nothing has been saved yet. Check the rows below, then confirm.</p>
+
+<section class="stats">
+  <div class="stat"><span class="stat-label">Will be added</span><span class="stat-value">{{ report.counts['new'] }}</span></div>
+  <div class="stat"><span class="stat-label">Will be updated</span><span class="stat-value">{{ report.counts['update'] }}</span></div>
+  <div class="stat"><span class="stat-label">Skipped (already exist)</span><span class="stat-value">{{ report.counts['skip'] }}</span></div>
+  <div class="stat"><span class="stat-label">Rows with errors</span><span class="stat-value">{{ report.counts['error'] }}</span></div>
+</section>
+
+{% if report.ignored_columns %}
+<p class="notice">Ignored column(s) we don't use: {{ report.ignored_columns | join(", ") }}.</p>
+{% endif %}
+
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th class="num">Line</th>
+        <th>Result</th>
+        <th>Name</th>
+        <th class="num">Cost</th>
+        <th>Cycle</th>
+        <th>Category</th>
+        <th>Next payment</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in report.rows %}
+      <tr class="{{ 'row-error' if row.status == 'error' }}">
+        <td class="num muted">{{ row.line }}</td>
+        <td><span class="status status-{{ row.status }}">{{ labels[row.status] }}</span></td>
+        <td>
+          {{ row.values.name or '—' }}
+          {% for field, message in row.errors.items() %}
+          <div class="field-error small">{{ field | replace('_', ' ') }}: {{ message }}</div>
+          {% endfor %}
+        </td>
+        <td class="num">{{ row.values.cost }}</td>
+        <td>{{ row.values.billing_cycle }}</td>
+        <td>
+          {% if row.category %}{{ row.category }}
+            {% if not row.values.category and row.status == 'new' %}<span class="muted small">(detected)</span>{% endif %}
+          {% endif %}
+        </td>
+        <td>{{ row.values.next_payment }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="form-actions spaced">
+  {% if report.changes %}
+  <form method="post" action="/import/confirm" class="inline">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <input type="hidden" name="mode" value="{{ mode }}">
+    <textarea name="csv_text" hidden>{{ csv_text }}</textarea>
+    <button type="submit" class="button">
+      Import {{ report.changes }} subscription{{ '' if report.changes == 1 else 's' }}
+    </button>
+  </form>
+  {% else %}
+  <p class="muted">Nothing to import from this file.</p>
+  {% endif %}
+  <a href="/import">Choose another file</a>
+</div>
+{% if report.counts['error'] and report.changes %}
+<p class="muted small">Rows with errors will be left out. You can fix them in the file and import it again later.</p>
+{% endif %}
+{% endblock %}

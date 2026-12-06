@@ -14,6 +14,7 @@
   <p class="muted">Add the services you pay for, or load six sample subscriptions to explore the app.</p>
   <p>
     <a class="button" href="/subscriptions/new">Add your first subscription</a>
+    <a class="button secondary" href="/import">Import from a CSV file</a>
   </p>
   <form method="post" action="/subscriptions/load-samples">
     <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">

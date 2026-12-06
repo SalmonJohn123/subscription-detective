@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from app import __version__
 from app.core.billing import CYCLES
-from app.core.categories import STANDARD_CATEGORIES
+from app.core.categories import STANDARD_CATEGORIES, guess_category, service_candidates
 
 router = APIRouter(prefix="/api", tags=["meta"])
 
@@ -21,4 +21,15 @@ def meta() -> dict:
     return {
         "billing_cycles": list(CYCLES),
         "categories": [{"name": name, "description": desc} for name, desc in STANDARD_CATEGORIES],
+    }
+
+
+@router.get("/categories/suggest")
+def suggest_category(name: str = "") -> dict:
+    """Which category a subscription name probably belongs to.
+    "Netflix" -> suggested "Entertainment"; "Amazon" -> several candidates, no single suggestion."""
+    return {
+        "suggested": guess_category(name),
+        "candidates": [{"service": service.title(), "category": category}
+                       for service, category in service_candidates(name)],
     }

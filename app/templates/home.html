@@ -6,57 +6,12 @@
   <p class="muted">
     Track recurring payments, see renewals coming up, and find out what you could save.
   </p>
+  <p><a class="button" href="/register">Create a free account</a> <a href="/login">or sign in</a></p>
 </section>
 
 <p class="notice">
-  Preview using the six sample subscriptions, as of {{ sample_today | nice_date }}.
-  Sign-in and your own data arrive in the next phase.
+  Preview using six sample subscriptions, as of {{ today | nice_date }}.
 </p>
 
-<section class="stats">
-  <div class="stat">
-    <span class="stat-label">Per month</span>
-    <span class="stat-value">{{ total_monthly | money }}</span>
-  </div>
-  <div class="stat">
-    <span class="stat-label">Per year</span>
-    <span class="stat-value">{{ total_annual | money }}</span>
-  </div>
-  <div class="stat">
-    <span class="stat-label">Subscriptions</span>
-    <span class="stat-value">{{ count }}</span>
-  </div>
-</section>
-
-<div class="grid-2">
-  <section class="card">
-    <h2>Monthly spending by category</h2>
-    <ul class="bars">
-      {% for category, amount, width in categories %}
-      <li>
-        <span class="bar-label">{{ category }}</span>
-        <span class="bar-track"><span class="bar-fill" style="width: {{ width }}%"></span></span>
-        <span class="bar-value">{{ amount | money }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-  </section>
-
-  <section class="card">
-    <h2>Due in the next 7 days</h2>
-    {% if upcoming %}
-    <ul class="list">
-      {% for payment in upcoming %}
-      <li>
-        <span>{{ payment.subscription.name }}</span>
-        <span class="muted">{{ payment.date | nice_date }}</span>
-        <span>{{ payment.amount | money }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="muted">Nothing due this week.</p>
-    {% endif %}
-  </section>
-</div>
+{% include "_overview.html" %}
 {% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Subscription Detective{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Hi, {{ user.username }}</h1>
+  <a class="button" href="/subscriptions/new">Add subscription</a>
+</div>
+
+{% if count == 0 %}
+<section class="card empty">
+  <h2>No subscriptions yet</h2>
+  <p class="muted">Add the services you pay for, or load six sample subscriptions to explore the app.</p>
+  <p>
+    <a class="button" href="/subscriptions/new">Add your first subscription</a>
+  </p>
+  <form method="post" action="/subscriptions/load-samples">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <button type="submit" class="button secondary">Load sample data</button>
+  </form>
+</section>
+{% else %}
+<p class="muted">As of {{ today | nice_date }}.</p>
+{% include "_overview.html" %}
+{% endif %}
+{% endblock %}

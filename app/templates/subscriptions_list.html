@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Subscriptions · Subscription Detective{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Subscriptions</h1>
+  <a class="button" href="/subscriptions/new">Add subscription</a>
+</div>
+
+<form method="get" action="/subscriptions" class="toolbar">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search name or category" aria-label="Search">
+  <label>Sort by
+    <select name="sort" onchange="this.form.submit()">
+      {% for key, (label, _) in sorts.items() %}
+      <option value="{{ key }}" {% if key == sort %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="button secondary">Apply</button>
+  {% if q %}<a href="/subscriptions?sort={{ sort }}">Clear search</a>{% endif %}
+</form>
+
+{% if rows %}
+<div class="table-wrap">
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Category</th>
+        <th class="num">Cost</th>
+        <th>Cycle</th>
+        <th class="num">Per month</th>
+        <th>Next payment</th>
+        <th><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>
+          {{ row.sub.name }}
+          {% if row.sub.notes %}<div class="muted small">{{ row.sub.notes }}</div>{% endif %}
+        </td>
+        <td><span class="tag">{{ row.sub.category }}</span></td>
+        <td class="num">{{ row.sub.cost | money }}</td>
+        <td>{{ row.sub.billing_cycle }}</td>
+        <td class="num">{{ row.monthly | money }}</td>
+        <td>{{ row.next | nice_date }}</td>
+        <td class="actions">
+          <a href="/subscriptions/{{ row.sub.id }}/edit">Edit</a>
+          <form method="post" action="/subscriptions/{{ row.sub.id }}/delete" class="inline"
+                data-confirm="Delete {{ row.sub.name }}? This cannot be undone."
+                onsubmit="return confirm(this.dataset.confirm)">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+            <button type="submit" class="link-button danger">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% elif q %}
+<p class="muted">Nothing matches "{{ q }}".</p>
+{% else %}
+<section class="card empty">
+  <p class="muted">You have no subscriptions yet.</p>
+  <a class="button" href="/subscriptions/new">Add your first subscription</a>
+</section>
+{% endif %}
+{% endblock %}

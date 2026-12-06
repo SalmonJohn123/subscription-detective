@@ -1,0 +1,135 @@
+"""Pages for listing, adding, editing and deleting subscriptions."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
+from app.core.billing import CYCLES, monthly_cost
+from app.core.categories import STANDARD_NAMES
+from app.db import get_db
+from app.deps import get_today, require_web_user
+from app.models import Subscription, User
+from app.security import read_form
+from app.services import subscriptions as service
+from app.web.templating import flash, render
+
+router = APIRouter(prefix="/subscriptions", include_in_schema=False)
+
+# ?sort=... options for the list page: label and how to sort
+SORTS = {
+    "name": ("Name", lambda row: row["sub"].name_key),
+    "cost": ("Monthly cost", lambda row: -row["monthly"]),
+    "next": ("Next payment", lambda row: (row["next"], row["sub"].name_key)),
+    "category": ("Category", lambda row: (row["sub"].category.lower(), row["sub"].name_key)),
+}
+
+
+def _owned_or_404(db: Session, user: User, subscription_id: int) -> Subscription:
+    sub = service.get_subscription(db, user, subscription_id)
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Subscription not found.")
+    return sub
+
+
+def _category_options(db: Session, user: User) -> list[str]:
+    """Standard categories plus any custom ones this user already uses."""
+    custom = sorted({s.category for s in service.list_subscriptions(db, user)} - set(STANDARD_NAMES))
+    return list(STANDARD_NAMES) + custom
+
+
+def _form_page(request, db, user, *, values, errors, sub=None, status_code=200):
+    return render(request, "subscription_form.html", {
+        "values": values, "errors": errors, "sub": sub, "cycles": CYCLES,
+        "category_options": _category_options(db, user),
+    }, user=user, status_code=status_code)
+
+
+@router.get("", response_class=HTMLResponse)
+def list_page(request: Request, sort: str = "name", q: str = "",
+              user: User = Depends(require_web_user), db: Session = Depends(get_db),
+              today: date = Depends(get_today)):
+    rows = []
+    for sub in service.list_subscriptions(db, user):
+        if q and q.lower() not in sub.name.lower() and q.lower() not in sub.category.lower():
+            continue
+        rows.append({
+            "sub": sub,
+            "monthly": monthly_cost(sub.cost, sub.billing_cycle),
+            "next": service.effective_next_payment(sub, today),
+        })
+    sort = sort if sort in SORTS else "name"
+    rows.sort(key=SORTS[sort][1])
+    return render(request, "subscriptions_list.html",
+                  {"rows": rows, "sort": sort, "sorts": SORTS, "q": q, "today": today}, user=user)
+
+
+@router.get("/new", response_class=HTMLResponse)
+def new_page(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db),
+             today: date = Depends(get_today)):
+    values = {"name": "", "cost": "", "billing_cycle": "monthly", "category": "",
+              "next_payment": today.isoformat(), "notes": ""}
+    return _form_page(request, db, user, values=values, errors={})
+
+
+@router.post("/new", response_class=HTMLResponse)
+async def create(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+    form = await read_form(request)
+    clean, errors = service.validate_fields(form)
+    if not errors:
+        try:
+            sub = service.create_subscription(db, user, clean)
+        except service.DuplicateNameError as error:
+            errors["name"] = str(error)
+        else:
+            flash(request, f"{sub.name} was added ({sub.category}).")
+            return RedirectResponse("/subscriptions", status_code=303)
+    return _form_page(request, db, user, values=form, errors=errors, status_code=400)
+
+
+@router.get("/{subscription_id}/edit", response_class=HTMLResponse)
+def edit_page(subscription_id: int, request: Request, user: User = Depends(require_web_user),
+              db: Session = Depends(get_db)):
+    sub = _owned_or_404(db, user, subscription_id)
+    values = {"name": sub.name, "cost": f"{sub.cost:.2f}", "billing_cycle": sub.billing_cycle,
+              "category": sub.category, "next_payment": sub.next_payment.isoformat(), "notes": sub.notes or ""}
+    return _form_page(request, db, user, values=values, errors={}, sub=sub)
+
+
+@router.post("/{subscription_id}/edit", response_class=HTMLResponse)
+async def update(subscription_id: int, request: Request, user: User = Depends(require_web_user),
+                 db: Session = Depends(get_db)):
+    sub = _owned_or_404(db, user, subscription_id)
+    form = await read_form(request)
+    clean, errors = service.validate_fields(form)
+    if not errors:
+        try:
+            service.update_subscription(db, user, sub, clean)
+        except service.DuplicateNameError as error:
+            errors["name"] = str(error)
+        else:
+            flash(request, f"{sub.name} was updated.")
+            return RedirectResponse("/subscriptions", status_code=303)
+    return _form_page(request, db, user, values=form, errors=errors, sub=sub, status_code=400)
+
+
+@router.post("/{subscription_id}/delete")
+async def delete(subscription_id: int, request: Request, user: User = Depends(require_web_user),
+                 db: Session = Depends(get_db)):
+    sub = _owned_or_404(db, user, subscription_id)
+    await read_form(request)
+    name = sub.name
+    service.delete_subscription(db, sub)
+    flash(request, f"{name} was deleted.")
+    return RedirectResponse("/subscriptions", status_code=303)
+
+
+@router.post("/load-samples")
+async def load_samples(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+    await read_form(request)
+    added = service.add_sample_subscriptions(db, user)
+    flash(request, f"Added {added} sample subscription(s)." if added else "You already have all the samples.")
+    return RedirectResponse("/", status_code=303)

@@ -9,18 +9,28 @@ Then open http://127.0.0.1:8000 (web pages) or http://127.0.0.1:8000/docs (API).
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.sessions import SessionMiddleware
 
 from app import __version__
-from app.api import health
+from app.api import auth, health, subscriptions
 from app.config import Settings, load_settings
 from app.db import init_db, make_engine, make_session_factory
-from app.web import pages
+from app.deps import LoginRequired, login_redirect_url
+from app.models import User
+from app.web import auth_pages, pages, subscription_pages
+from app.web.templating import render
 
 APP_DIR = Path(__file__).resolve().parent
+
+SESSION_DAYS = 14
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -37,17 +47,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
-        description="Track recurring subscriptions, renewals and spending.",
+        description="Track recurring subscriptions, renewals and spending.\n\n"
+                    "Sign in with `POST /api/auth/login` (or register first); "
+                    "the session cookie then authorizes the other endpoints.",
         lifespan=lifespan,
     )
     # Shared objects that request handlers can reach through request.app.state
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
+    app.state.today = date.today          # tests swap this to pretend it is another day
+
+    # Signed session cookie: remembers who is logged in. The cookie is signed with
+    # the secret key, so users can read it but cannot change it (e.g. to another user_id).
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.secret_key,
+        session_cookie="sd_session",
+        max_age=SESSION_DAYS * 24 * 3600,
+        same_site="lax",
+    )
+
+    @app.exception_handler(LoginRequired)
+    async def redirect_to_login(request: Request, exc: LoginRequired):
+        return RedirectResponse(login_redirect_url(exc.next_path), status_code=303)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def friendly_errors(request: Request, exc: StarletteHTTPException):
+        """JSON errors for /api/..., a readable HTML page for everything else."""
+        if request.url.path.startswith(("/api", "/docs", "/openapi", "/static")):
+            return await http_exception_handler(request, exc)
+        with app.state.session_factory() as db:
+            user_id = request.session.get("user_id")
+            user = db.get(User, user_id) if user_id else None
+            return render(request, "error.html", {"status": exc.status_code, "message": exc.detail},
+                          user=user, status_code=exc.status_code)
 
     app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
-    app.include_router(health.router)
-    app.include_router(pages.router)
+    for router in (health.router, auth.router, subscriptions.router,
+                   pages.router, auth_pages.router, subscription_pages.router):
+        app.include_router(router)
     return app
 
 

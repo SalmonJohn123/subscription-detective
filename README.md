@@ -11,8 +11,8 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 | Phase | What | State |
 |---|---|---|
 | 1 | Project skeleton, database, core logic, home page | Done |
-| 2 | Sign-in, multiple users, manage subscriptions | Next |
-| 3 | Renewals, calendar, budget, charts | Planned |
+| 2 | Sign-in, multiple users, manage subscriptions | Done |
+| 3 | Renewals, calendar, budget, charts | Next |
 | 4 | CSV import / export | Planned |
 | 5 | Email scan API (last 30 days) | Planned |
 
@@ -38,6 +38,34 @@ Then open:
 
 Stop the server with `Ctrl+C`.
 
+Create an account at http://127.0.0.1:8000/register. A new account is empty:
+add subscriptions yourself, or press **Load sample data** on the dashboard.
+
+## Features so far
+
+- Accounts: sign up, sign in, sign out. Each user only ever sees their own data.
+- Subscriptions: add, edit, delete, search and sort. Leave the category empty and
+  it is detected from the name ("Netflix" -> Entertainment); while typing, the form
+  suggests a category ("amazon" -> Amazon Music, Amazon Prime, ...).
+- Dashboard: monthly and yearly totals, spending by category, payments due this week.
+  Payment dates in the past roll forward to the next renewal automatically.
+
+## Using the API
+
+Everything the web pages do is also available as JSON. Open `/docs`, call
+`POST /api/auth/register` or `POST /api/auth/login` with "Try it out", and the
+browser keeps the session cookie for the other calls.
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/auth/register` | Create an account (and sign in) |
+| POST | `/api/auth/login` / `/api/auth/logout` | Sign in / out |
+| GET | `/api/auth/me` | Who is signed in |
+| GET, POST | `/api/subscriptions` | List / add subscriptions |
+| GET, PATCH, DELETE | `/api/subscriptions/{id}` | Read / change / remove one |
+| GET | `/api/summary?days=7` | Totals, categories, upcoming payments |
+| GET | `/api/categories/suggest?name=...` | Category suggestion for a name |
+
 ## Running the tests
 
 ```powershell
@@ -56,10 +84,15 @@ app/
     categories.py  standard categories and auto-detection of known services
     validation.py  input checks shared by forms, API and importers
     samples.py     the six benchmark subscriptions
+  services/      Operations shared by the web pages and the API
+    users.py       accounts and sign-in
+    subscriptions.py  validated create / update / delete, always per user
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages and template helpers
   templates/     Jinja2 page templates
-  static/        CSS
+  static/        CSS and the form's category hint (app.js)
+  security.py    password hashing, CSRF tokens
+  deps.py        "who is signed in" checks used by every page and endpoint
   models.py      database tables (SQLAlchemy)
   db.py          database connection
   config.py      settings
@@ -76,6 +109,20 @@ instance/        local database and secret key (created on first run, not in Git
   SQLAlchemy, so it is easy to test and reused by every part of the app.
 - **Due dates do not drift.** A plan billed on the 31st is charged on the last
   day of shorter months and returns to the 31st afterwards.
+- **One set of rules.** The web forms and the JSON API call the same service
+  functions, so validation and duplicate checks can never disagree.
+
+## Security notes
+
+- Passwords are stored only as salted **scrypt** hashes, never as text.
+- The login cookie is signed with the secret key, so it cannot be edited to
+  pretend to be another user. It is `HttpOnly` and `SameSite=Lax`.
+- Every HTML form carries a **CSRF token**, so other websites cannot submit
+  forms on a signed-in user's behalf.
+- Asking for another user's subscription gives "not found", exactly like an id
+  that does not exist.
+- Wrong username and wrong password give the same message, and sign-in redirects
+  only go to pages on this site.
 
 ## Configuration
 

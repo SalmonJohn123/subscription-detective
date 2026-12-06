@@ -10,17 +10,34 @@
   <header class="topbar">
     <a class="brand" href="/">Subscription Detective</a>
     <nav>
-      <a href="/">Home</a>
-      <a href="/docs">API</a>
+      {% if user %}
+        <a href="/">Dashboard</a>
+        <a href="/subscriptions">Subscriptions</a>
+        <a href="/docs">API</a>
+        <span class="muted">{{ user.username }}</span>
+        <form method="post" action="/logout" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          <button type="submit" class="link-button">Sign out</button>
+        </form>
+      {% else %}
+        <a href="/">Home</a>
+        <a href="/docs">API</a>
+        <a href="/login">Sign in</a>
+        <a href="/register" class="button small">Create account</a>
+      {% endif %}
     </nav>
   </header>
 
   <main class="container">
+    {% for kind, message in flashes %}
+      <p class="flash flash-{{ kind }}" role="status">{{ message }}</p>
+    {% endfor %}
     {% block content %}{% endblock %}
   </main>
 
   <footer class="footer">
     Subscription Detective v{{ app_version }}
   </footer>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

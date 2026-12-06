@@ -1,0 +1,47 @@
+{# Shared by the landing page and the dashboard: totals, category bars, upcoming payments #}
+<section class="stats">
+  <div class="stat">
+    <span class="stat-label">Per month</span>
+    <span class="stat-value">{{ total_monthly | money }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Per year</span>
+    <span class="stat-value">{{ total_annual | money }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Subscriptions</span>
+    <span class="stat-value">{{ count }}</span>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Monthly spending by category</h2>
+    <ul class="bars">
+      {% for category, amount, width in categories %}
+      <li>
+        <span class="bar-label">{{ category }}</span>
+        <span class="bar-track"><span class="bar-fill" style="width: {{ width }}%"></span></span>
+        <span class="bar-value">{{ amount | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Due in the next 7 days</h2>
+    {% if upcoming %}
+    <ul class="list">
+      {% for payment in upcoming %}
+      <li>
+        <span>{{ payment.subscription.name }}</span>
+        <span class="muted">{{ payment.date | nice_date }}</span>
+        <span>{{ payment.amount | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing due this week.</p>
+    {% endif %}
+  </section>
+</div>

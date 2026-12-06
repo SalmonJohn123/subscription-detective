@@ -1,0 +1,86 @@
+"""
+Shapes of the JSON sent to and returned by the API (Pydantic models).
+
+FastAPI uses these to read request bodies and to draw the forms on /docs.
+Input fields accept loose types (a cost may be "12.99" or 12.99); the real
+checks happen in app/services/subscriptions.validate_fields, the same code
+the web forms use.
+
+Money is returned as strings like "12.99" so no precision is lost.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+from app.core.billing import annual_cost, monthly_cost, to_money
+from app.models import Subscription
+
+
+class Credentials(BaseModel):
+    username: str = Field(examples=["alice"])
+    password: str = Field(examples=["correct horse battery"])
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+
+
+class SubscriptionCreate(BaseModel):
+    name: str = Field(examples=["Netflix"])
+    cost: str | float = Field(examples=["15.49"])
+    billing_cycle: str = Field(examples=["monthly"], description="weekly, monthly, quarterly or yearly")
+    category: str | None = Field(default=None, examples=["Entertainment"],
+                                 description="Leave empty to detect it from the name")
+    next_payment: str = Field(examples=["2026-12-15"], description="YYYY-MM-DD")
+    notes: str | None = None
+
+
+class SubscriptionUpdate(BaseModel):
+    """Send only the fields you want to change."""
+    name: str | None = None
+    cost: str | float | None = None
+    billing_cycle: str | None = None
+    category: str | None = None
+    next_payment: str | None = None
+    notes: str | None = None
+
+
+class SubscriptionOut(BaseModel):
+    id: int
+    name: str
+    cost: Decimal
+    billing_cycle: str
+    category: str
+    next_payment: date
+    notes: str | None
+    monthly_cost: Decimal
+    annual_cost: Decimal
+
+    @classmethod
+    def from_model(cls, sub: Subscription) -> SubscriptionOut:
+        return cls(
+            id=sub.id, name=sub.name, cost=to_money(sub.cost), billing_cycle=sub.billing_cycle,
+            category=sub.category, next_payment=sub.next_payment, notes=sub.notes,
+            monthly_cost=to_money(monthly_cost(sub.cost, sub.billing_cycle)),
+            annual_cost=to_money(annual_cost(sub.cost, sub.billing_cycle)),
+        )
+
+
+class PaymentOut(BaseModel):
+    date: date
+    subscription_id: int
+    name: str
+    amount: Decimal
+
+
+class SummaryOut(BaseModel):
+    count: int
+    total_monthly: Decimal
+    total_annual: Decimal
+    by_category: dict[str, Decimal]
+    upcoming: list[PaymentOut]

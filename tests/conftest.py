@@ -6,17 +6,26 @@ empty database in a temporary folder, so tests never touch your real data
 and cannot affect each other.
 """
 
+import re
+from datetime import date
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
 
+# The pretend "today" for tests (matches the sample data's reference date)
+TODAY = date(2026, 12, 1)
+PASSWORD = "secret-pass-123"
+
 
 @pytest.fixture
 def app(tmp_path):
     settings = Settings(database_url=f"sqlite:///{tmp_path / 'test.db'}", secret_key="test-secret")
-    return create_app(settings)
+    app = create_app(settings)
+    app.state.today = lambda: TODAY      # every test runs on the same pretend day
+    return app
 
 
 @pytest.fixture
@@ -34,3 +43,48 @@ def db_session(client, app):
         yield session
     finally:
         session.close()
+
+
+# ============================================================
+# Helpers for signing in
+# ============================================================
+def api_register(client, username="alice", password=PASSWORD):
+    """Create an account through the JSON API (this also signs the client in)."""
+    response = client.post("/api/auth/register", json={"username": username, "password": password})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+@pytest.fixture
+def alice(client):
+    """A client signed in as "alice"."""
+    api_register(client, "alice")
+    return client
+
+
+@pytest.fixture
+def make_client(app, client):
+    """Make extra clients (each with its own cookies) for multi-user tests."""
+    extra = []
+
+    def _make():
+        new_client = TestClient(app)
+        extra.append(new_client)
+        return new_client
+
+    yield _make
+    for c in extra:
+        c.close()
+
+
+def csrf_from(html: str) -> str:
+    """Pull the CSRF token out of a rendered form."""
+    match = re.search(r'name="csrf_token" value="([^"]+)"', html)
+    assert match, "no CSRF token in page"
+    return match.group(1)
+
+
+def post_form(client, url: str, data: dict, page: str | None = None):
+    """Submit an HTML form like a browser: load the page first to get its CSRF token."""
+    token = csrf_from(client.get(page or url).text)
+    return client.post(url, data={**data, "csrf_token": token}, follow_redirects=False)

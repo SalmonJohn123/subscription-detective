@@ -9,10 +9,13 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
 from app import __version__
 from app.core.billing import to_money
+from app.models import User
+from app.security import csrf_token
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -23,7 +26,9 @@ def money(value) -> str:
     """Decimal("1118.88") -> "$1,118.88"."""
     if value is None:
         return "-"
-    return f"${to_money(Decimal(value)):,.2f}"
+    amount = to_money(Decimal(value))
+    sign = "-" if amount < 0 else ""
+    return f"{sign}${abs(amount):,.2f}"
 
 
 def nice_date(value: date) -> str:
@@ -34,3 +39,24 @@ def nice_date(value: date) -> str:
 templates.env.filters["money"] = money
 templates.env.filters["nice_date"] = nice_date
 templates.env.globals["app_version"] = __version__
+templates.env.globals["csrf_token"] = csrf_token
+
+
+# ============================================================
+# Flash messages: a short note shown once on the next page,
+# e.g. "Netflix was added." after a form redirects.
+# ============================================================
+def flash(request: Request, message: str, kind: str = "success") -> None:
+    request.session.setdefault("flashes", []).append([kind, message])
+
+
+def pop_flashes(request: Request) -> list[list[str]]:
+    return request.session.pop("flashes", [])
+
+
+def render(request: Request, template: str, context: dict | None = None,
+           user: User | None = None, status_code: int = 200):
+    """Render a page. Every page gets the signed-in user and any flash messages."""
+    full_context = {"user": user, "flashes": pop_flashes(request)}
+    full_context.update(context or {})
+    return templates.TemplateResponse(request, template, full_context, status_code=status_code)

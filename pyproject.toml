@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subscription-detective"
+version = "0.1.0"
+description = "A small web app for tracking recurring subscriptions, renewals and spending."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "sqlalchemy>=2.0",
+    "python-multipart>=0.0.9",   # needed to read HTML form submissions
+    "itsdangerous>=2.1",         # signs the login session cookie
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",               # used by FastAPI's TestClient
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    # Known third-party notice: Starlette's TestClient plans to move away from httpx.
+    # Harmless for us; revisit when FastAPI updates its TestClient.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]

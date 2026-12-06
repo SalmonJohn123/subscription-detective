@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import __version__
 from app.core.billing import to_money
+from app.core.service_links import cancel_link
 from app.models import User
 from app.security import csrf_token
 
@@ -40,6 +41,7 @@ templates.env.filters["money"] = money
 templates.env.filters["nice_date"] = nice_date
 templates.env.globals["app_version"] = __version__
 templates.env.globals["csrf_token"] = csrf_token
+templates.env.globals["cancel_link"] = cancel_link
 
 
 # ============================================================

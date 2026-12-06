@@ -65,11 +65,35 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
   [`examples/sample-import.csv`](examples/sample-import.csv).
 - Email scan: finds receipts, renewal notices, free trials, price changes and
   cancellations from the last 7 to 90 days and suggests subscriptions to add.
-  Sign in to Gmail, Yahoo, iCloud or AOL with an **app password**, or upload
-  `.eml` / `.mbox` files. Each suggestion shows the email it came from; nothing is
+  For Gmail, press **Sign in with Google** (read-only access, see
+  [Setting up Sign in with Google](#setting-up-sign-in-with-google)); or sign in to
+  Gmail, Yahoo, iCloud or AOL with an **app password**; or upload `.eml` / `.mbox` files. Each suggestion shows the email it came from; nothing is
   added until you tick it and press **Add selected**. Try it with
   [`examples/sample-emails.mbox`](examples/sample-emails.mbox) (made-up emails).
   Outlook.com needs a Microsoft sign-in (OAuth) and is planned for later.
+
+## Setting up Sign in with Google
+
+Optional: the Gmail button only appears once this is done. It takes about 5 minutes
+in the [Google Cloud console](https://console.cloud.google.com/), and is free.
+
+1. Create a project, then under **APIs & Services → Library** enable the **Gmail API**.
+2. Under **Google Auth Platform** (OAuth consent screen) choose **External**. New apps
+   start in **Testing** mode; leave it there (publishing needs a Google review).
+3. **Audience → Test users**: add the Gmail addresses that may sign in (up to 100).
+4. **Data Access**: add the scope `https://www.googleapis.com/auth/gmail.readonly`.
+5. **Clients → Create client**, type **Web application**, authorized redirect URI
+   `http://127.0.0.1:8000/scan/google/callback`. Download the JSON file.
+6. Save it as `instance/google_client.json` (not in Git; never share the secret in it)
+   and restart the server.
+
+Open the app at `http://127.0.0.1:8000` (not `localhost`), because Google only
+returns to the registered address. In Testing mode Google shows an "unverified app"
+warning; that is expected for your own app.
+
+Gmail lets each user spend 6,000 quota units a minute (one whole email costs 60), so
+the scan searches on Gmail's side, downloads at most 50 emails (one per kind of
+message), and paces its requests. A scan takes up to about a minute and a half.
 
 ## Using the API
 
@@ -96,7 +120,7 @@ browser keeps the session cookie for the other calls.
 | POST | `/api/scan/mailbox` | Scan an inbox over IMAP (provider, address, app password, days) |
 | POST | `/api/scan/upload?days=30` | Scan uploaded `.eml` / `.mbox` files |
 
-The scan endpoints only return suggestions; add the ones you want with
+Sign in with Google is a browser redirect, so it is on the web page only. The scan endpoints only return suggestions; add the ones you want with
 `POST /api/subscriptions`.
 
 ## Running the tests
@@ -126,6 +150,7 @@ app/
     subscriptions.py  validated create / update / delete, always per user
     csv_transfer.py   CSV export, and import with preview
     mailbox.py     read-only IMAP fetch for Gmail / Yahoo / iCloud / AOL, scan rate limit
+    gmail_api.py   Sign in with Google (OAuth) and the Gmail API, paced to Gmail's quota
     scan_review.py    compares scan results with your list (new / already tracked / cancelled)
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages, template helpers, SVG chart geometry (charts.py)
@@ -183,6 +208,9 @@ instance/        local database and secret key (created on first run, not in Git
     choose are saved.
   - The app only connects to the four known IMAP servers (never an address from
     the request), and each user can run at most 5 scans per 10 minutes.
+  - Sign in with Google asks only for read-only Gmail access. The sign-in carries a
+    random one-time `state` value, so a forged reply is rejected. The access token
+    is used for one scan and revoked at Google straight after; no token is stored.
   - Uploads are limited to 25 MB and 2,000 emails. HTML emails are turned into
     plain text; their scripts, images and links are never loaded.
 
@@ -192,3 +220,4 @@ instance/        local database and secret key (created on first run, not in Git
 |---|---|---|
 | `SD_DATABASE_URL` | `sqlite:///instance/app.db` | Where data is stored |
 | `SD_SECRET_KEY` | random, saved in `instance/secret_key` | Signs login cookies |
+| `SD_GOOGLE_CLIENT_FILE` | `instance/google_client.json` | OAuth client for Sign in with Google |

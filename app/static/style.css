@@ -393,3 +393,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .row-muted td { background: var(--bg); }
 .evidence { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scan-table select { min-width: 110px; }
+
+/* Scan page: "Sign in with Google" row and the "or" divider */
+.inline-fields { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.or-divider { display: flex; align-items: center; gap: 10px; margin: 18px 0; color: var(--muted); font-size: 13px; }
+.or-divider::before, .or-divider::after { content: ""; flex: 1; border-top: 1px solid var(--border); }

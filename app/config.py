@@ -34,6 +34,9 @@ class Settings:
     database_url: str
     secret_key: str
     app_name: str = "Subscription Detective"
+    # The OAuth client JSON downloaded from Google Cloud (for "Sign in with Google"
+    # in the email scan). None or a missing file simply hides that option.
+    google_client_file: Path | None = None
 
 
 def load_settings() -> Settings:
@@ -41,4 +44,5 @@ def load_settings() -> Settings:
     return Settings(
         database_url=os.environ.get("SD_DATABASE_URL", f"sqlite:///{INSTANCE_DIR / 'app.db'}"),
         secret_key=os.environ.get("SD_SECRET_KEY") or _load_or_create_secret_key(INSTANCE_DIR),
+        google_client_file=Path(os.environ.get("SD_GOOGLE_CLIENT_FILE") or INSTANCE_DIR / "google_client.json"),
     )

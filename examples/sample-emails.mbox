@@ -1,0 +1,115 @@
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Netflix <info@account.netflix.com>
+To: me@example.com
+Subject: Your Netflix payment receipt
+Date: Sun, 15 Nov 2026 09:00:00 +0000
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+<html><head><style>p{color:red}</style></head><body>
+    <h1>Thanks for your payment</h1>
+    <table><tr><td>Plan</td><td>Standard</td></tr>
+    <tr><td>Total charged</td><td>$15.49</td></tr></table>
+    <p>Your next billing date is December 15, 2026.</p>
+    <script>track()</script></body></html>
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Spotify <no-reply@spotify.com>
+To: me@example.com
+Subject: Your Spotify Premium receipt
+Date: Fri, 20 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+Hi there,
+Thanks for being Premium.
+Premium Individual   $11.99 / month
+Total $11.99
+Your plan renews on Dec 20, 2026.
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: service@paypal.com
+To: me@example.com
+Subject: Receipt for your payment to Acme Cloud Storage
+Date: Wed, 25 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+You sent an automatic payment of $59.99 USD to Acme Cloud Storage.
+Description: Annual subscription renewal
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Hulu <hulu@hulumail.com>
+To: me@example.com
+Subject: Your subscription has been cancelled
+Date: Sat, 28 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+We're sorry to see you go. Your Hulu subscription has been cancelled and will=
+ end on Dec 10, 2026.
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Duolingo <hello@duolingo.com>
+To: me@example.com
+Subject: Your free trial ends soon
+Date: Tue, 01 Dec 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+Your Super Duolingo free trial ends on December 8, 2026.
+After that you'll be charged $12.99 per month unless you cancel.
+Today: $0.00
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Spotify <no-reply@spotify.com>
+To: me@example.com
+Subject: Get 3 months of Premium for $0.99
+Date: Mon, 30 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+Limited time offer! Try Premium for 3 months for just $0.99.
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: Shop <orders@shop.example>
+To: me@example.com
+Subject: Your order has shipped
+Date: Sun, 29 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+MIME-Version: 1.0
+
+Your order #123 for $45.00 is on its way.
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: =?utf-8?b?572R5piT5LqR6Z+z5LmQ?= <vip@music.163.com>
+To: me@example.com
+Subject: =?utf-8?b?6buR6IO2VklQ57ut6LS55oiQ5Yqf?=
+Date: Wed, 18 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: base64
+MIME-Version: 1.0
+
+5oKo55qE6buR6IO2VklQ5Lya5ZGY5bey57ut6LS55oiQ5Yqf77yM5omj5qy+6YeR6aKdIMKlMTUu
+MDDvvIzov57nu63ljIXmnIjjgILkuIvmrKHmiaPmrL7ml6XmnJ/vvJoyMDI25bm0MTLmnIgxOOaX
+peOAggo=
+
+From sample@example.com Sun Dec  6 09:00:00 2026
+From: YouTube <no-reply@youtube.com>
+To: me@example.com
+Subject: An update to your YouTube Premium price
+Date: Sun, 22 Nov 2026 09:00:00 +0000
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+We're writing to let you know about a price change. Your new price will be $1=
+5.99/month starting with your next billing date on January 3, 2027.
+

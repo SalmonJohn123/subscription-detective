@@ -380,3 +380,16 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .status-skip { color: var(--muted); }
 .status-error { color: var(--danger); }
 .row-error td { background: color-mix(in srgb, var(--danger) 5%, transparent); }
+
+/* ---------- Email scan ---------- */
+.scan-table td { vertical-align: top; }
+.scan-table input:not([type=checkbox]), .scan-table select { padding: 5px 8px; font-size: 14px; }
+.scan-table input[name^=name_] { min-width: 150px; margin-bottom: 4px; }
+.scan-table input[type=checkbox] { width: 18px; height: 18px; margin-top: 8px; }
+.narrow-input { max-width: 90px; }
+.scan-table .small > * { margin-right: 4px; }
+.status-tracked { color: var(--accent); }
+.status-cancelled { color: var(--muted); }
+.row-muted td { background: var(--bg); }
+.evidence { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scan-table select { min-width: 110px; }

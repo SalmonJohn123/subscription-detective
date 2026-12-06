@@ -14,7 +14,9 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, SecretStr
 
 from app.core.billing import annual_cost, monthly_cost, to_money
 from app.models import Subscription
@@ -142,3 +144,39 @@ class ImportReportOut(BaseModel):
     counts: dict[str, int]
     ignored_columns: list[str]
     rows: list[ImportRowOut]
+
+
+class MailboxScanIn(BaseModel):
+    provider: Literal["gmail", "yahoo", "icloud", "aol"] = Field(examples=["gmail"])
+    email: str = Field(examples=["me@gmail.com"])
+    app_password: SecretStr = Field(description="An app password from your email provider. "
+                                                "Used for this scan only, never stored.")
+    days: int = Field(30, ge=1, le=90, description="How many days back to look")
+
+
+class EmailEvidenceOut(BaseModel):
+    date: date
+    sender: str
+    subject: str
+
+
+class ScanSuggestionOut(BaseModel):
+    name: str
+    status: str = Field(description="new, tracked (already in your list) or cancelled")
+    cost: Decimal | None
+    currency: str
+    billing_cycle: str
+    cycle_guessed: bool
+    next_payment: date
+    next_payment_estimated: bool
+    category: str
+    kind: str = Field(description="receipt, upcoming, trial, price_change or cancelled (latest email)")
+    confidence: str
+    note: str
+    emails: list[EmailEvidenceOut]
+
+
+class ScanOut(BaseModel):
+    emails_checked: int
+    since: date
+    suggestions: list[ScanSuggestionOut]

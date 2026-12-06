@@ -14,7 +14,7 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 | 2 | Sign-in, multiple users, manage subscriptions | Done |
 | 3 | Renewals, calendar, budget, charts | Done |
 | 4 | CSV import / export | Done |
-| 5 | Email scan API (last 30 days) | Next |
+| 5 | Email scan (last 30 days) | Done |
 
 ## Getting started (Windows, PowerShell)
 
@@ -63,6 +63,13 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
   many subscriptions at once. Import shows a preview first (new / update / skip /
   error per row) and saves only after you confirm. Try it with
   [`examples/sample-import.csv`](examples/sample-import.csv).
+- Email scan: finds receipts, renewal notices, free trials, price changes and
+  cancellations from the last 7 to 90 days and suggests subscriptions to add.
+  Sign in to Gmail, Yahoo, iCloud or AOL with an **app password**, or upload
+  `.eml` / `.mbox` files. Each suggestion shows the email it came from; nothing is
+  added until you tick it and press **Add selected**. Try it with
+  [`examples/sample-emails.mbox`](examples/sample-emails.mbox) (made-up emails).
+  Outlook.com needs a Microsoft sign-in (OAuth) and is planned for later.
 
 ## Using the API
 
@@ -86,6 +93,11 @@ browser keeps the session cookie for the other calls.
 | GET | `/api/calendar.ics?alarm_days=3` | Calendar file for the next 12 months |
 | GET | `/api/export.csv` | All subscriptions as CSV |
 | POST | `/api/import?mode=skip&dry_run=true` | Upload a CSV: check it (dry run) or import it |
+| POST | `/api/scan/mailbox` | Scan an inbox over IMAP (provider, address, app password, days) |
+| POST | `/api/scan/upload?days=30` | Scan uploaded `.eml` / `.mbox` files |
+
+The scan endpoints only return suggestions; add the ones you want with
+`POST /api/subscriptions`.
 
 ## Running the tests
 
@@ -107,11 +119,14 @@ app/
     ics.py         calendar (.ics) file export
     csv_format.py  reading / writing CSV files (flexible headers, dates, formula protection)
     service_links.py  official account pages for the Cancel buttons
+    email_scan.py  reading emails and spotting subscriptions in them (rules, no AI)
     samples.py     the six benchmark subscriptions
   services/      Operations shared by the web pages and the API
     users.py       accounts and sign-in
     subscriptions.py  validated create / update / delete, always per user
     csv_transfer.py   CSV export, and import with preview
+    mailbox.py     read-only IMAP fetch for Gmail / Yahoo / iCloud / AOL, scan rate limit
+    scan_review.py    compares scan results with your list (new / already tracked / cancelled)
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages, template helpers, SVG chart geometry (charts.py)
   templates/     Jinja2 page templates
@@ -123,7 +138,7 @@ app/
   config.py      settings
   main.py        creates the FastAPI app
 tests/           pytest test suite
-examples/        a sample CSV file to try the import with
+examples/        a sample CSV and a sample mailbox to try import and email scan with
 instance/        local database and secret key (created on first run, not in Git)
 ```
 
@@ -158,6 +173,18 @@ instance/        local database and secret key (created on first run, not in Git
 - CSV export puts a `'` in front of cells starting with `=`, `+`, `-` or `@`, so a
   spreadsheet shows them as text instead of running them as formulas. Import
   removes it again. Uploads are limited to 1 MB and 1,000 rows.
+- Email scan:
+  - The app password is used for one scan and never saved or logged; you can
+    revoke it in your email account at any time.
+  - The inbox is opened **read-only** and messages are fetched with `PEEK`, so
+    nothing is changed or marked as read. Only headers are read first; bodies
+    are fetched only for likely subscription emails, and only part of each.
+  - Emails are processed in memory and thrown away; only the subscriptions you
+    choose are saved.
+  - The app only connects to the four known IMAP servers (never an address from
+    the request), and each user can run at most 5 scans per 10 minutes.
+  - Uploads are limited to 25 MB and 2,000 emails. HTML emails are turned into
+    plain text; their scripts, images and links are never loaded.
 
 ## Configuration
 

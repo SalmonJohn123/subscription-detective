@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Scan results · Subscription Detective{% endblock %}
+
+{% set kind_labels = {"receipt": "Receipt", "upcoming": "Renewal notice", "trial": "Free trial",
+                      "price_change": "Price change", "cancelled": "Cancelled"} %}
+{% set status_labels = {"new": "New", "tracked": "In your list", "cancelled": "Cancelled"} %}
+
+{% block content %}
+<div class="page-head">
+  <h1>What we found</h1>
+  <a class="button secondary" href="/scan">Scan again</a>
+</div>
+<p class="muted">
+  Checked {{ result.emails_checked }} email{{ '' if result.emails_checked == 1 else 's' }} from {{ source }}
+  since {{ result.since | nice_date }}.
+  {% if result.suggestions %}Tick the ones to add and correct anything that looks wrong.{% endif %}
+</p>
+
+{% if not result.suggestions %}
+<section class="card empty">
+  <p>No subscription emails found in this period.</p>
+  <p class="muted small">Try looking further back, or upload receipts as files.</p>
+</section>
+{% else %}
+<form method="post" action="/scan/add">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+  <input type="hidden" name="count" value="{{ result.suggestions | length }}">
+  <div class="table-wrap">
+    <table class="table scan-table">
+      <thead>
+        <tr>
+          <th><span class="sr-only">Add</span></th>
+          <th>Subscription</th>
+          <th>Cost ($)</th>
+          <th>Cycle</th>
+          <th>Next payment</th>
+          <th>Found in</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in result.suggestions %}
+        {% set c = s.candidate %}
+        {% set i = loop.index0 %}
+        <tr class="{{ 'row-muted' if s.status != 'new' }}">
+          <td>
+            {% if s.status == 'new' %}
+            <input type="checkbox" name="add_{{ i }}" value="1" {% if s.preselected %}checked{% endif %}
+                   aria-label="Add {{ c.name }}">
+            {% endif %}
+          </td>
+          <td>
+            {% if s.status == 'new' %}
+            <input name="name_{{ i }}" value="{{ c.name }}" maxlength="60" aria-label="Name">
+            <input type="hidden" name="category_{{ i }}" value="{{ s.category }}">
+            <input type="hidden" name="notes_{{ i }}" value="Found by email scan">
+            {% else %}<strong>{{ c.name }}</strong>{% endif %}
+            <div class="small">
+              <span class="status status-{{ s.status }}">{{ status_labels[s.status] }}</span>
+              <span class="tag">{{ s.category }}</span>
+              <span class="muted">{{ kind_labels[c.kind] }} · {{ c.confidence }} confidence</span>
+            </div>
+            {% if s.note %}<div class="small muted">{{ s.note }}</div>{% endif %}
+          </td>
+          <td>
+            {% if s.status == 'new' %}
+            <input name="cost_{{ i }}" value="{{ c.cost if c.cost is not none else '' }}" inputmode="decimal"
+                   placeholder="?" aria-label="Cost" class="narrow-input">
+            {% if c.currency != 'USD' %}<div class="small muted">{{ c.currency }}</div>{% endif %}
+            {% else %}{{ c.cost | money if c.cost is not none else '—' }}{% endif %}
+          </td>
+          <td>
+            {% if s.status == 'new' %}
+            <select name="billing_cycle_{{ i }}" aria-label="Billing cycle">
+              {% for cycle in cycles %}<option value="{{ cycle }}" {% if cycle == c.billing_cycle %}selected{% endif %}>{{ cycle }}</option>{% endfor %}
+            </select>
+            {% if c.cycle_guessed %}<div class="small muted">guessed</div>{% endif %}
+            {% else %}{{ c.billing_cycle }}{% endif %}
+          </td>
+          <td>
+            {% if s.status == 'new' %}
+            <input type="date" name="next_payment_{{ i }}" value="{{ c.next_payment.isoformat() }}" aria-label="Next payment">
+            {% if c.next_payment_estimated %}<div class="small muted">estimated</div>{% endif %}
+            {% elif s.status == 'cancelled' %}—
+            {% else %}{{ c.next_payment | nice_date }}{% endif %}
+          </td>
+          <td class="small">
+            {% set m = c.emails[0] %}
+            <div title="{{ m.subject }}" class="evidence">{{ m.subject }}</div>
+            <div class="muted">{{ m.sender_name or m.sender_email }} · {{ m.date | nice_date }}</div>
+            {% if c.emails | length > 1 %}<div class="muted">+ {{ c.emails | length - 1 }} more email{{ '' if c.emails | length == 2 else 's' }}</div>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="form-actions spaced">
+    <button type="submit" class="button">Add selected</button>
+    <a href="/subscriptions">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

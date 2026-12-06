@@ -1,0 +1,114 @@
+"""Email scan pages: choose how to scan -> review suggestions -> add the ones you pick."""
+
+from __future__ import annotations
+
+from datetime import date
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from app.api.scan import read_email_files, scan_mailbox
+from app.core.billing import CYCLES
+from app.core.email_scan import messages_from_files
+from app.db import get_db
+from app.deps import get_today, require_web_user
+from app.models import User
+from app.security import read_form, read_form_data
+from app.services import subscriptions as service
+from app.services.mailbox import PROVIDERS, MailboxError
+from app.services.scan_review import ScanReview, review
+from app.web.templating import flash, render
+
+router = APIRouter(prefix="/scan", include_in_schema=False)
+
+DAY_CHOICES = (7, 30, 60, 90)
+
+
+def _days(value) -> int:
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return 30
+    return days if days in DAY_CHOICES else 30
+
+
+def _scan_page(request, user, *, error=None, provider="gmail", email="", days=30, status_code=200):
+    # The password field is always rendered empty: it is never sent back to the browser
+    return render(request, "scan.html", {
+        "providers": PROVIDERS, "provider": provider, "email": email, "days": days,
+        "day_choices": DAY_CHOICES, "error": error,
+    }, user=user, status_code=status_code)
+
+
+def _results_page(request, user, result: ScanReview, source: str):
+    return render(request, "scan_results.html", {"result": result, "source": source, "cycles": CYCLES},
+                  user=user)
+
+
+@router.get("", response_class=HTMLResponse)
+def scan_page(request: Request, user: User = Depends(require_web_user)):
+    return _scan_page(request, user)
+
+
+@router.post("/mailbox", response_class=HTMLResponse)
+async def scan_mailbox_page(request: Request, user: User = Depends(require_web_user),
+                            db: Session = Depends(get_db), today: date = Depends(get_today)):
+    form = await read_form(request)
+    provider = form.get("provider") if form.get("provider") in PROVIDERS else "gmail"
+    address, days = form.get("email", "").strip(), _days(form.get("days"))
+    try:
+        # Talking to the mail server is slow, blocking work: run it in a worker thread
+        result = await run_in_threadpool(scan_mailbox, request, db, user, provider, address,
+                                         form.get("app_password", ""), days, today)
+    except (MailboxError, PermissionError) as error:
+        return _scan_page(request, user, error=str(error), provider=provider, email=address, days=days,
+                          status_code=429 if isinstance(error, PermissionError) else 400)
+    return _results_page(request, user, result, PROVIDERS[provider].name)
+
+
+@router.post("/upload", response_class=HTMLResponse)
+async def scan_upload_page(request: Request, user: User = Depends(require_web_user),
+                           db: Session = Depends(get_db), today: date = Depends(get_today)):
+    form = await read_form_data(request)
+    days = _days(form.get("days"))
+    uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile) and f.filename]
+    try:
+        messages = messages_from_files(await read_email_files(uploads))
+    except ValueError as error:
+        return _scan_page(request, user, error=str(error), days=days, status_code=400)
+    return _results_page(request, user, review(db, user, messages, today, days), "uploaded files")
+
+
+@router.post("/add")
+async def add_selected(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+    form = await read_form(request)
+    try:
+        count = min(int(form.get("count", "0")), 500)
+    except ValueError:
+        count = 0
+    added, problems = [], []
+    for i in range(count):
+        if form.get(f"add_{i}") != "1":
+            continue
+        values = {field: form.get(f"{field}_{i}", "") for field in
+                  ("name", "cost", "billing_cycle", "category", "next_payment", "notes")}
+        clean, errors = service.validate_fields(values)
+        if not errors:
+            try:
+                added.append(service.create_subscription(db, user, clean).name)
+                continue
+            except service.DuplicateNameError as error:
+                errors = {"name": str(error)}
+        problems.append(f"{values['name'] or 'Row ' + str(i + 1)}: {'; '.join(errors.values())}")
+
+    if added:
+        flash(request, f"Added {len(added)} subscription{'s' if len(added) != 1 else ''} from your email: "
+                       + ", ".join(added) + ".")
+    if problems:
+        flash(request, "Not added: " + " | ".join(problems), kind="error")
+    if not added and not problems:
+        flash(request, "Nothing was selected, so nothing was added.", kind="error")
+    return RedirectResponse("/subscriptions", status_code=303)

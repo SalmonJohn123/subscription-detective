@@ -12,8 +12,8 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 |---|---|---|
 | 1 | Project skeleton, database, core logic, home page | Done |
 | 2 | Sign-in, multiple users, manage subscriptions | Done |
-| 3 | Renewals, calendar, budget, charts | Next |
-| 4 | CSV import / export | Planned |
+| 3 | Renewals, calendar, budget, charts | Done |
+| 4 | CSV import / export | Next |
 | 5 | Email scan API (last 30 days) | Planned |
 
 ## Getting started (Windows, PowerShell)
@@ -49,6 +49,14 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
   suggests a category ("amazon" -> Amazon Music, Amazon Prime, ...).
 - Dashboard: monthly and yearly totals, spending by category, payments due this week.
   Payment dates in the past roll forward to the next renewal automatically.
+- Renewal reminders: anything due within 3 days, plus a 30-day heads-up for
+  yearly and quarterly renewals (the big, easy-to-forget charges).
+- Budget: set a monthly budget under **Settings**; the dashboard shows how much
+  of it you use (warning at 80%, alert above 100%).
+- Charts: what is actually charged in each of the next 12 months, with the
+  budget line, hover details, and a table view.
+- Calendar: a month grid of payments, and a `.ics` download (with reminders
+  1, 3 or 7 days before) for Google Calendar, Apple Calendar or Outlook.
 
 ## Using the API
 
@@ -65,6 +73,11 @@ browser keeps the session cookie for the other calls.
 | GET, PATCH, DELETE | `/api/subscriptions/{id}` | Read / change / remove one |
 | GET | `/api/summary?days=7` | Totals, categories, upcoming payments |
 | GET | `/api/categories/suggest?name=...` | Category suggestion for a name |
+| GET, PUT | `/api/budget` | Read / set the monthly budget (`null` removes it) |
+| GET | `/api/reminders` | Upcoming renewals worth a reminder |
+| GET | `/api/calendar?month=2026-12` | Payments in one month, by day |
+| GET | `/api/cashflow?months=12` | What is charged in each coming month |
+| GET | `/api/calendar.ics?alarm_days=3` | Calendar file for the next 12 months |
 
 ## Running the tests
 
@@ -83,12 +96,13 @@ app/
     analytics.py   totals, categories, upcoming payments, budget, cash flow
     categories.py  standard categories and auto-detection of known services
     validation.py  input checks shared by forms, API and importers
+    ics.py         calendar (.ics) file export
     samples.py     the six benchmark subscriptions
   services/      Operations shared by the web pages and the API
     users.py       accounts and sign-in
     subscriptions.py  validated create / update / delete, always per user
   api/           JSON endpoints (listed at /docs)
-  web/           HTML pages and template helpers
+  web/           HTML pages, template helpers, SVG chart geometry (charts.py)
   templates/     Jinja2 page templates
   static/        CSS and the form's category hint (app.js)
   security.py    password hashing, CSRF tokens
@@ -111,6 +125,12 @@ instance/        local database and secret key (created on first run, not in Git
   day of shorter months and returns to the 31st afterwards.
 - **One set of rules.** The web forms and the JSON API call the same service
   functions, so validation and duplicate checks can never disagree.
+- **Charts without a library.** Python computes the bar positions and the page
+  draws plain SVG, so nothing is loaded from the internet and every number is
+  also available as a table.
+- **Stored dates are anchors.** A subscription keeps its original due date;
+  upcoming dates are calculated from it, so a date in the past never needs
+  updating and month-end dates never drift.
 
 ## Security notes
 

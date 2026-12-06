@@ -92,10 +92,12 @@ async def create(request: Request, user: User = Depends(require_web_user), db: S
 
 @router.get("/{subscription_id}/edit", response_class=HTMLResponse)
 def edit_page(subscription_id: int, request: Request, user: User = Depends(require_web_user),
-              db: Session = Depends(get_db)):
+              db: Session = Depends(get_db), today: date = Depends(get_today)):
     sub = _owned_or_404(db, user, subscription_id)
+    # Show the next payment that is still to come (a stored date in the past has been paid)
+    next_payment = service.effective_next_payment(sub, today)
     values = {"name": sub.name, "cost": f"{sub.cost:.2f}", "billing_cycle": sub.billing_cycle,
-              "category": sub.category, "next_payment": sub.next_payment.isoformat(), "notes": sub.notes or ""}
+              "category": sub.category, "next_payment": next_payment.isoformat(), "notes": sub.notes or ""}
     return _form_page(request, db, user, values=values, errors={}, sub=sub)
 
 

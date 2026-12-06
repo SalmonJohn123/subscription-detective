@@ -47,7 +47,7 @@ class User(Base):
     def monthly_budget(self) -> Decimal | None:
         if self.monthly_budget_cents is None:
             return None
-        return Decimal(self.monthly_budget_cents) / 100
+        return (Decimal(self.monthly_budget_cents) / 100).quantize(Decimal("0.01"))
 
     @monthly_budget.setter
     def monthly_budget(self, value: Decimal | None) -> None:

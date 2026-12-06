@@ -14,6 +14,7 @@ from app.db import get_db
 from app.deps import current_user, get_today
 from app.models import User
 from app.services.subscriptions import list_subscriptions
+from app.web.charts import cash_flow_chart
 from app.web.templating import render
 
 router = APIRouter(include_in_schema=False)    # pages are not part of the JSON API docs
@@ -43,4 +44,10 @@ def home(request: Request, user: User | None = Depends(current_user),
     if user is None:
         return render(request, "home.html", spending_overview(sample_subscriptions(), SAMPLE_TODAY))
     subs = list_subscriptions(db, user)
-    return render(request, "dashboard.html", spending_overview(subs, today), user=user)
+    context = spending_overview(subs, today)
+    context.update({
+        "budget": analytics.budget_status(subs, user.monthly_budget),
+        "reminders": analytics.renewal_reminders(subs, today),
+        "chart": cash_flow_chart(analytics.monthly_cash_flow(subs, today, 12), user.monthly_budget),
+    })
+    return render(request, "dashboard.html", context, user=user)

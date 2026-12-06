@@ -20,12 +20,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import __version__
-from app.api import auth, health, subscriptions
+from app.api import auth, health, insights, subscriptions
 from app.config import Settings, load_settings
 from app.db import init_db, make_engine, make_session_factory
 from app.deps import LoginRequired, login_redirect_url
 from app.models import User
-from app.web import auth_pages, pages, subscription_pages
+from app.web import auth_pages, insight_pages, pages, subscription_pages
 from app.web.templating import render
 
 APP_DIR = Path(__file__).resolve().parent
@@ -84,8 +84,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           user=user, status_code=exc.status_code)
 
     app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
-    for router in (health.router, auth.router, subscriptions.router,
-                   pages.router, auth_pages.router, subscription_pages.router):
+    for router in (health.router, auth.router, subscriptions.router, insights.router,
+                   pages.router, auth_pages.router, subscription_pages.router, insight_pages.router):
         app.include_router(router)
     return app
 

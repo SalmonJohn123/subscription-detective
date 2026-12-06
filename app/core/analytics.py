@@ -130,3 +130,40 @@ def budget_status(subs, budget: Decimal | None) -> BudgetStatus | None:
         level = "ok"
     return BudgetStatus(budget=to_money(budget), spent=spent,
                         remaining=to_money(budget - spent), percent=percent, level=level)
+
+
+# ============================================================
+# Renewal reminders
+# ============================================================
+SOON_DAYS = 3            # any payment this close gets a reminder
+BIG_RENEWAL_DAYS = 30    # yearly / quarterly payments get a heads-up this early
+
+
+@dataclass
+class Reminder:
+    payment: Payment
+    days_left: int        # 0 = today, 1 = tomorrow, ...
+    kind: str             # "soon" or "big" (a yearly / quarterly renewal coming up)
+
+    @property
+    def when(self) -> str:
+        if self.days_left == 0:
+            return "today"
+        if self.days_left == 1:
+            return "tomorrow"
+        return f"in {self.days_left} days"
+
+
+def renewal_reminders(subs, today: date, soon_days: int = SOON_DAYS,
+                      big_days: int = BIG_RENEWAL_DAYS) -> list[Reminder]:
+    """Payments worth reminding about, soonest first:
+    everything due within `soon_days`, plus yearly and quarterly renewals within
+    `big_days` (the large, easy-to-forget charges)."""
+    reminders = []
+    for payment in upcoming_payments(subs, today, max(soon_days, big_days)):
+        days_left = (payment.date - today).days
+        if days_left <= soon_days:
+            reminders.append(Reminder(payment, days_left, "soon"))
+        elif payment.subscription.billing_cycle in ("yearly", "quarterly"):
+            reminders.append(Reminder(payment, days_left, "big"))
+    return reminders

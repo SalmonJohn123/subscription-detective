@@ -75,3 +75,27 @@ def parse_date(value) -> date:
         return datetime.strptime(text, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(f"{text} is not a valid date.") from None
+
+
+def parse_budget(value) -> Decimal | None:
+    """A monthly budget: empty means "no budget" (None), otherwise like a cost."""
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        return parse_cost(value)
+    except ValueError as error:
+        raise ValueError(str(error).replace("Cost", "Budget", 1)) from None
+
+
+def parse_month(text) -> tuple[int, int]:
+    """ "2026-12" -> (2026, 12). Years 2000-2100 only."""
+    value = str(text or "").strip()
+    try:
+        if len(value) != 7 or value[4] != "-":
+            raise ValueError
+        year, month = int(value[:4]), int(value[5:])
+    except ValueError:
+        raise ValueError("Month must look like YYYY-MM, e.g. 2026-12.") from None
+    if not (2000 <= year <= 2100 and 1 <= month <= 12):
+        raise ValueError("Month must be between 2000-01 and 2100-12.")
+    return year, month

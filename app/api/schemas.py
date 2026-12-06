@@ -84,3 +84,46 @@ class SummaryOut(BaseModel):
     total_annual: Decimal
     by_category: dict[str, Decimal]
     upcoming: list[PaymentOut]
+
+
+class BudgetIn(BaseModel):
+    monthly_budget: str | float | None = Field(examples=["100.00"], description="null removes the budget")
+
+
+class BudgetStatusOut(BaseModel):
+    budget: Decimal
+    spent: Decimal
+    remaining: Decimal
+    percent: int
+    level: str = Field(description="ok (< 80%), warning (80-100%) or over (> 100%)")
+
+
+class BudgetOut(BaseModel):
+    monthly_budget: Decimal | None
+    status: BudgetStatusOut | None
+
+
+class ReminderOut(BaseModel):
+    date: date
+    days_left: int
+    kind: str = Field(description="soon (within 3 days) or big (yearly / quarterly renewal within 30 days)")
+    subscription_id: int
+    name: str
+    amount: Decimal
+
+
+class CalendarDayOut(BaseModel):
+    date: date
+    total: Decimal
+    payments: list[PaymentOut]
+
+
+class CalendarOut(BaseModel):
+    month: str
+    total: Decimal
+    days: list[CalendarDayOut]
+
+
+class CashFlowMonthOut(BaseModel):
+    month: str
+    amount: Decimal

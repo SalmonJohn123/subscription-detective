@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Settings · Subscription Detective{% endblock %}
+
+{% block content %}
+<section class="card narrow">
+  <h1>Settings</h1>
+
+  <h2>Monthly budget</h2>
+  <p class="muted small">
+    How much you want to spend on subscriptions per month. The dashboard compares it
+    with your average monthly cost and warns you at 80%. Leave it empty for no budget.
+  </p>
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/settings/budget" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label>Budget per month ($)
+      <input name="monthly_budget" value="{{ budget_value }}" inputmode="decimal" placeholder="e.g. 100"
+             class="{{ 'invalid' if error }}">
+    </label>
+    {% if status %}
+    <p class="small">Right now you spend {{ status.spent | money }} a month: {{ status.percent }}% of {{ status.budget | money }}.</p>
+    {% endif %}
+    <div class="form-actions">
+      <button type="submit" class="button">Save budget</button>
+      <a href="/">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

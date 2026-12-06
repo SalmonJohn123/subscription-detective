@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Calendar · Subscription Detective{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>{{ first.strftime('%B %Y') }}</h1>
+  <nav class="month-nav" aria-label="Change month">
+    <a class="button secondary small" href="/calendar?month={{ prev_month }}" aria-label="Previous month">←</a>
+    <a class="button secondary small" href="/calendar?month={{ this_month }}">Today</a>
+    <a class="button secondary small" href="/calendar?month={{ next_month }}" aria-label="Next month">→</a>
+  </nav>
+</div>
+<p class="muted">{{ payments | length }} payment{{ '' if payments | length == 1 else 's' }} this month, {{ total | money }} in total.</p>
+
+<div class="calendar" role="grid" aria-label="{{ first.strftime('%B %Y') }}">
+  <div class="cal-row cal-head" role="row">
+    {% for name in weekdays %}<div role="columnheader">{{ name }}</div>{% endfor %}
+  </div>
+  {% for week in weeks %}
+  <div class="cal-row" role="row">
+    {% for cell in week %}
+    <div role="gridcell" class="cal-cell{% if not cell.in_month %} outside{% endif %}{% if cell.is_today %} today{% endif %}">
+      <span class="cal-day">{{ cell.date.day }}</span>
+      {% for p in cell.payments %}
+      <span class="cal-pay" title="{{ p.subscription.name }} {{ p.amount | money }}">
+        <span class="cal-name">{{ p.subscription.name }}</span>
+        <span class="cal-amount">{{ p.amount | money }}</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="grid-2 spaced">
+  <section class="card">
+    <h2>Payments this month</h2>
+    {% if payments %}
+    <ul class="list">
+      {% for p in payments %}
+      <li>
+        <span>{{ p.subscription.name }}</span>
+        <span class="muted">{{ p.date | nice_date }}</span>
+        <span>{{ p.amount | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No payments this month.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Add renewals to your calendar</h2>
+    <p class="muted small">
+      Download a file with every payment for the next 12 months and open it with
+      Google Calendar, Apple Calendar or Outlook. Download it again after you change
+      your subscriptions.
+    </p>
+    <form method="get" action="/calendar.ics" class="toolbar">
+      <label>Remind me
+        <select name="alarm_days">
+          {% for days in alarm_choices %}
+          <option value="{{ days }}" {% if days == 3 %}selected{% endif %}>
+            {% if days == 0 %}no reminder{% elif days == 1 %}1 day before{% else %}{{ days }} days before{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="button">Download .ics</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

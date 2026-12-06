@@ -21,6 +21,99 @@
 </section>
 {% else %}
 <p class="muted">As of {{ today | nice_date }}.</p>
-{% include "_overview.html" %}
+
+{% if reminders %}
+<section class="reminders" aria-label="Renewal reminders">
+  <h2>Coming up</h2>
+  <ul>
+    {% for r in reminders %}
+    <li>
+      <span class="reminder-icon" aria-hidden="true">{{ '⏰' if r.kind == 'soon' else '📅' }}</span>
+      <span><strong>{{ r.payment.subscription.name }}</strong> renews {{ r.when }}
+        <span class="muted">({{ r.payment.date | nice_date }})</span>
+        {% if r.kind == 'big' %}<span class="tag">{{ r.payment.subscription.billing_cycle }}</span>{% endif %}
+      </span>
+      <strong class="num">{{ r.payment.amount | money }}</strong>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="stats">
+  <div class="stat">
+    <span class="stat-label">Per month (average)</span>
+    <span class="stat-value">{{ total_monthly | money }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Per year</span>
+    <span class="stat-value">{{ total_annual | money }}</span>
+  </div>
+  <div class="stat">
+    <span class="stat-label">Subscriptions</span>
+    <span class="stat-value">{{ count }}</span>
+  </div>
+  {% if budget %}
+  <div class="stat budget budget-{{ budget.level }}">
+    <span class="stat-label">Monthly budget</span>
+    <span class="stat-value">{{ budget.percent }}%</span>
+    <span class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ [budget.percent, 100] | min }}"
+          aria-label="Budget used"><span style="width: {{ [budget.percent, 100] | min }}%"></span></span>
+    <span class="budget-note">
+      {% if budget.level == 'ok' %}<span aria-hidden="true">✓</span> On track · {{ budget.remaining | money }} left
+      {% elif budget.level == 'warning' %}<span aria-hidden="true">⚠</span> Close to the limit · {{ budget.remaining | money }} left
+      {% else %}<span aria-hidden="true">✕</span> Over by {{ (budget.spent - budget.budget) | money }}{% endif %}
+      <span class="muted">of {{ budget.budget | money }}</span>
+    </span>
+  </div>
+  {% else %}
+  <a class="stat stat-link" href="/settings">
+    <span class="stat-label">Monthly budget</span>
+    <span class="stat-cta">Set a budget →</span>
+  </a>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Charges per month, next 12 months</h2>
+  <p class="muted small">
+    Yearly plans show up in the month they renew, so some months cost more than the average.
+    {% if chart.busiest and chart.busiest[1] > 0 %}Biggest month: {{ chart.busiest[0].strftime('%B %Y') }} ({{ chart.busiest[1] | money }}).{% endif %}
+  </p>
+  {% include "_cashflow_chart.html" %}
+</section>
+
+<div class="grid-2 spaced">
+  <section class="card">
+    <h2>Monthly spending by category</h2>
+    <ul class="bars">
+      {% for category, amount, width in categories %}
+      <li>
+        <span class="bar-label">{{ category }}</span>
+        <span class="bar-track"><span class="bar-fill" style="width: {{ width }}%"></span></span>
+        <span class="bar-value">{{ amount | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>Due in the next 7 days</h2>
+    {% if upcoming %}
+    <ul class="list">
+      {% for payment in upcoming %}
+      <li>
+        <span>{{ payment.subscription.name }}</span>
+        <span class="muted">{{ payment.date | nice_date }}</span>
+        <span>{{ payment.amount | money }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Nothing due this week.</p>
+    {% endif %}
+    <p class="small"><a href="/calendar">Open the calendar →</a></p>
+  </section>
+</div>
 {% endif %}
 {% endblock %}

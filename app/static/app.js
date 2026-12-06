@@ -57,3 +57,43 @@
   });
   suggest();                              // also when the edit page opens
 })();
+
+// Tooltips for the column chart on the dashboard.
+// Each month has an invisible full-height target (rect.hit) carrying its values
+// in data- attributes; on hover or keyboard focus we show them in a small box.
+// Values are inserted with textContent, never as HTML.
+(function () {
+  document.querySelectorAll(".chart").forEach((figure) => {
+    const tooltip = figure.querySelector(".chart-tooltip");
+    const svg = figure.querySelector("svg");
+    if (!tooltip || !svg) return;
+
+    function show(target) {
+      tooltip.replaceChildren();
+      const value = document.createElement("strong");
+      value.textContent = target.dataset.value;
+      const label = document.createElement("span");
+      label.className = "muted";
+      label.textContent = target.dataset.label;
+      tooltip.append(value, label);
+      if (target.dataset.note) {
+        const note = document.createElement("span");
+        note.textContent = target.dataset.note;
+        tooltip.append(note);
+      }
+      const box = target.getBoundingClientRect();
+      const frame = figure.getBoundingClientRect();
+      tooltip.style.left = box.left - frame.left + box.width / 2 + "px";
+      tooltip.style.top = svg.getBoundingClientRect().top - frame.top + 2 + "px";
+      tooltip.hidden = false;
+    }
+    function hide() { tooltip.hidden = true; }
+
+    figure.querySelectorAll(".hit").forEach((target) => {
+      target.addEventListener("pointerenter", () => show(target));
+      target.addEventListener("focus", () => show(target));
+      target.addEventListener("pointerleave", hide);
+      target.addEventListener("blur", hide);
+    });
+  });
+})();

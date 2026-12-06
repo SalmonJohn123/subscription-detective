@@ -1,0 +1,54 @@
+{# Column chart: what is charged in each of the next 12 months. Geometry comes from app/web/charts.py #}
+<figure class="chart">
+  <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img"
+       aria-label="Charges per month for the next 12 months, total {{ chart.total | money }}">
+    {# gridlines and y-axis labels #}
+    {% for line in chart.grid %}
+    <line class="grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ line.y }}" y2="{{ line.y }}"></line>
+    <text class="axis" x="{{ chart.left - 8 }}" y="{{ line.y + 4 }}" text-anchor="end">{{ line.label }}</text>
+    {% endfor %}
+
+    {# bars, month labels, and an invisible full-height hover/focus target per month #}
+    {% for bar in chart.bars %}
+    {% if bar.path %}<path class="bar" d="{{ bar.path }}"></path>{% endif %}
+    {% if bar.show_value %}
+    <text class="value" x="{{ bar.x + bar.width / 2 }}" y="{{ bar.y - 6 }}"
+          text-anchor="middle">{{ bar.value | money }}</text>
+    {% endif %}
+    <text class="axis" x="{{ bar.band_x + bar.band_width / 2 }}" y="{{ chart.baseline + 18 }}"
+          text-anchor="middle">{{ bar.tick }}</text>
+    <rect class="hit" x="{{ bar.band_x }}" y="0" width="{{ bar.band_width }}" height="{{ chart.baseline }}"
+          tabindex="0" data-label="{{ bar.label }}" data-value="{{ bar.value | money }}"
+          data-note="{{ 'Over budget' if bar.over_budget else '' }}"
+          aria-label="{{ bar.label }}: {{ bar.value | money }}"></rect>
+    {% endfor %}
+
+    {# budget reference line #}
+    {% if chart.budget %}
+    <line class="budget-line" x1="{{ chart.left }}" x2="{{ chart.right }}"
+          y1="{{ chart.budget.y }}" y2="{{ chart.budget.y }}"></line>
+    <text class="axis budget-label" x="{{ chart.right }}" y="{{ chart.budget.y - 6 }}" text-anchor="end">
+      Budget {{ chart.budget.amount | money }}</text>
+    {% endif %}
+
+    <line class="baseline" x1="{{ chart.left }}" x2="{{ chart.right }}"
+          y1="{{ chart.baseline }}" y2="{{ chart.baseline }}"></line>
+  </svg>
+  <div class="chart-tooltip" hidden></div>
+
+  <details class="table-view">
+    <summary>Show as table</summary>
+    <table class="table compact">
+      <thead><tr><th>Month</th><th class="num">Charged</th></tr></thead>
+      <tbody>
+        {% for bar in chart.bars %}
+        <tr>
+          <td>{{ bar.label }}{% if bar.over_budget %} <span class="muted">(over budget)</span>{% endif %}</td>
+          <td class="num">{{ bar.value | money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><th>Total</th><th class="num">{{ chart.total | money }}</th></tr></tfoot>
+    </table>
+  </details>
+</figure>

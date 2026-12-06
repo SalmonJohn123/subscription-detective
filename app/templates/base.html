@@ -13,6 +13,8 @@
       {% if user %}
         <a href="/">Dashboard</a>
         <a href="/subscriptions">Subscriptions</a>
+        <a href="/calendar">Calendar</a>
+        <a href="/settings">Settings</a>
         <a href="/docs">API</a>
         <span class="muted">{{ user.username }}</span>
         <form method="post" action="/logout" class="inline">
@@ -38,6 +40,6 @@
   <footer class="footer">
     Subscription Detective v{{ app_version }}
   </footer>
-  {% block scripts %}{% endblock %}
+  <script src="{{ url_for('static', path='app.js') }}" defer></script>
 </body>
 </html>

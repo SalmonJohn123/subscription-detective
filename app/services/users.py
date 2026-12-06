@@ -7,6 +7,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.validation import parse_budget
 from app.models import User
 from app.security import hash_password, verify_password
 
@@ -66,3 +67,9 @@ def authenticate(db: Session, username: str, password: str) -> User | None:
 
 
 _DUMMY_HASH = hash_password("not-a-real-password")
+
+
+def set_budget(db: Session, user: User, raw) -> None:
+    """Set (or clear, with an empty value) the user's monthly budget. Raises ValueError."""
+    user.monthly_budget = parse_budget(raw)
+    db.commit()

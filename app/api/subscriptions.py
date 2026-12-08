@@ -17,9 +17,10 @@ from sqlalchemy.orm import Session
 from app.api.schemas import PaymentOut, SubscriptionCreate, SubscriptionOut, SubscriptionUpdate, SummaryOut
 from app.core import analytics
 from app.db import get_db
-from app.deps import get_today, require_api_user
+from app.deps import category_lookup, get_today, require_api_user
 from app.models import Subscription, User
 from app.services import subscriptions as service
+from app.services.category_lookup import Lookup
 
 router = APIRouter(prefix="/api", tags=["subscriptions"])
 
@@ -43,13 +44,14 @@ def list_subscriptions(user: User = Depends(require_api_user), db: Session = Dep
 
 @router.post("/subscriptions", status_code=status.HTTP_201_CREATED, response_model=SubscriptionOut)
 def create_subscription(body: SubscriptionCreate, user: User = Depends(require_api_user),
-                        db: Session = Depends(get_db)):
-    """Add a subscription. Leave category empty to detect it from the name."""
+                        db: Session = Depends(get_db), lookup: Lookup | None = Depends(category_lookup)):
+    """Add a subscription. Leave category empty to detect it from the name
+    (your earlier choice, a well-known service, or a short online lookup)."""
     clean, errors = service.validate_fields(body.model_dump())
     if errors:
         raise _validation_error(errors)
     try:
-        sub = service.create_subscription(db, user, clean)
+        sub = service.create_subscription(db, user, clean, lookup=lookup)
     except service.DuplicateNameError as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
     return SubscriptionOut.from_model(sub)

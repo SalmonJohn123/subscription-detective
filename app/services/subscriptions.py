@@ -8,10 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.billing import roll_forward
-from app.core.categories import guess_category, normalize_category
+from app.core.categories import normalize_category
 from app.core.samples import sample_subscriptions
 from app.core.validation import clean_category, clean_name, parse_cost, parse_cycle, parse_date
 from app.models import Subscription, User
+from app.services.category_lookup import Lookup, remember_category, suggest_category
 
 MAX_NOTES_LENGTH = 500
 
@@ -78,29 +79,34 @@ def _name_taken(db: Session, user: User, name: str, ignore_id: int | None = None
     return db.scalars(query).first() is not None
 
 
-def resolve_category(db: Session, user: User, category: str, name: str) -> str:
-    """Empty -> detect from the name ("Netflix" -> Entertainment) or "Other".
+def resolve_category(db: Session, user: User, category: str, name: str, *, lookup: Lookup | None = None) -> str:
+    """Empty -> detect from the name: the user's earlier choice, a well-known service
+    ("Netflix" -> Entertainment) or, with a lookup, an online description; else "Other".
     Otherwise -> a consistent spelling ("video games" -> Gaming, "music" -> Music)."""
     if not category:
-        return guess_category(name) or "Other"
+        return suggest_category(db, user, name, lookup=lookup).category or "Other"
     existing = {s.category for s in list_subscriptions(db, user)}
     return normalize_category(category, existing)
 
 
-def create_subscription(db: Session, user: User, clean: dict) -> Subscription:
-    """Add a subscription from already-validated values (see validate_fields)."""
+def create_subscription(db: Session, user: User, clean: dict, *, lookup: Lookup | None = None) -> Subscription:
+    """Add a subscription from already-validated values (see validate_fields).
+    With an empty category, `lookup` may look the name up online (see category_lookup)."""
     if _name_taken(db, user, clean["name"]):
         raise DuplicateNameError(f"You already have a subscription called {clean['name']}.")
+    category = resolve_category(db, user, clean.get("category", ""), clean["name"], lookup=lookup)
     sub = Subscription(
         user=user,
         cost=clean["cost"],
         billing_cycle=clean["billing_cycle"],
-        category=resolve_category(db, user, clean.get("category", ""), clean["name"]),
+        category=category,
         next_payment=clean["next_payment"],
         notes=clean.get("notes"),
     )
     sub.set_name(clean["name"])
     db.add(sub)
+    if clean.get("category"):            # picked by the user: use it again for this name
+        remember_category(db, user, sub.name, sub.category)
     db.commit()
     return sub
 
@@ -116,7 +122,10 @@ def update_subscription(db: Session, user: User, sub: Subscription, clean: dict)
     if "billing_cycle" in clean:
         sub.billing_cycle = clean["billing_cycle"]
     if "category" in clean:
-        sub.category = resolve_category(db, user, clean["category"], sub.name)
+        new_category = resolve_category(db, user, clean["category"], sub.name)
+        if clean["category"] and new_category != sub.category:   # the user changed it: remember
+            remember_category(db, user, sub.name, new_category)
+        sub.category = new_category
     if "next_payment" in clean:
         sub.next_payment = clean["next_payment"]
     if "notes" in clean:

@@ -28,6 +28,7 @@ from app.db import init_db, make_engine, make_session_factory
 from app.deps import LoginRequired, login_redirect_url
 from app.models import User
 from app.services import notifications as reminder_service
+from app.services.category_lookup import wikidata_description
 from app.services.mailbox import ScanThrottle
 from app.services.mailer import make_mailer
 from app.web import (auth_pages, insight_pages, notification_pages, pages, scan_pages, subscription_pages,
@@ -89,6 +90,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.today = date.today          # tests swap this to pretend it is another day
     app.state.scan_throttle = ScanThrottle()   # limits mailbox sign-ins per user
     app.state.mailer = make_mailer(settings)   # sends (or saves) reminder emails
+    # Looks unknown service names up on Wikidata to suggest a category (None = switched off)
+    app.state.category_lookup = wikidata_description if settings.category_lookup else None
+    app.state.lookup_throttle = ScanThrottle(limit=30, window=600)
 
     # Signed session cookie: remembers who is logged in. The cookie is signed with
     # the secret key, so users can read it but cannot change it (e.g. to another user_id).

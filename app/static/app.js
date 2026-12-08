@@ -1,6 +1,8 @@
 // Category hint on the subscription form.
 // While the user types a name, ask the server which category it probably is
 // (GET /api/categories/suggest?name=...) and show it under the Category field.
+// If the name is not a known service, wait a little longer and ask again with
+// online=true, so the server looks it up on Wikidata (only the name is sent).
 // Clicking the hint fills the field in. Nothing is changed without the user's click.
 (function () {
   const nameInput = document.getElementById("sub-name");
@@ -9,7 +11,40 @@
   if (!nameInput || !categoryInput || !hint) return;
 
   let timer = null;
+  let onlineTimer = null;
   let lastQuery = "";
+
+  async function fetchSuggestion(name, online) {
+    const url = "/api/categories/suggest?name=" + encodeURIComponent(name) + (online ? "&online=true" : "");
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const data = await response.json();
+    return name === nameInput.value.trim() ? data : null;   // null: the user kept typing meanwhile
+  }
+
+  function show(data) {
+    hint.replaceChildren();
+    if (data.suggested && data.source === "yours") {
+      hint.append("You used ", useCategory(data.suggested), " for this before (click to use)");
+    } else if (data.suggested && data.source === "online") {
+      hint.append("Wikidata: “" + data.description + "” → ", useCategory(data.suggested),
+                  " (click to use)");
+    } else if (data.suggested) {
+      hint.append("Looks like ", useCategory(data.suggested), " (click to use)");
+    } else if (data.candidates.length > 1) {
+      // e.g. "Amazon" -> Amazon Prime (Shopping), Amazon Music (Music), ...
+      hint.append("Did you mean: ");
+      data.candidates.slice(0, 4).forEach((c, i) => {
+        if (i > 0) hint.append(", ");
+        hint.append(c.service + " → ", useCategory(c.category));
+      });
+    } else if (data.description) {
+      hint.append("Wikidata: “" + data.description + "” (no matching category; pick one)");
+    } else {
+      return false;
+    }
+    return true;
+  }
 
   function useCategory(category) {
     const button = document.createElement("button");
@@ -23,6 +58,16 @@
     return button;
   }
 
+  async function lookUpOnline(name) {
+    hint.textContent = "Not a service we know. Looking it up online…";
+    try {
+      const data = await fetchSuggestion(name, true);
+      if (data && !show(data)) hint.textContent = "";
+    } catch (error) {
+      if (name === nameInput.value.trim()) hint.textContent = "";
+    }
+  }
+
   async function suggest() {
     const name = nameInput.value.trim();
     if (name === lastQuery) return;
@@ -31,21 +76,10 @@
     if (name.length < 2) return;
 
     try {
-      const response = await fetch("/api/categories/suggest?name=" + encodeURIComponent(name));
-      if (!response.ok) return;
-      const data = await response.json();
-      if (name !== nameInput.value.trim()) return;   // the user kept typing meanwhile
-
-      if (data.suggested) {
-        hint.append("Looks like ", useCategory(data.suggested), " (click to use)");
-      } else if (data.candidates.length > 1) {
-        // e.g. "Amazon" -> Amazon Prime (Shopping), Amazon Music (Music), ...
-        hint.append("Did you mean: ");
-        data.candidates.slice(0, 4).forEach((c, i) => {
-          if (i > 0) hint.append(", ");
-          hint.append(c.service + " → ", useCategory(c.category));
-        });
-      }
+      const data = await fetchSuggestion(name, false);
+      if (!data || show(data) || name.length < 3) return;
+      // Unknown here: once typing has paused a little longer, ask the internet
+      onlineTimer = setTimeout(() => lookUpOnline(name), 600);
     } catch (error) {
       // The hint is optional: ignore network errors
     }
@@ -53,6 +87,7 @@
 
   nameInput.addEventListener("input", () => {
     clearTimeout(timer);
+    clearTimeout(onlineTimer);
     timer = setTimeout(suggest, 250);     // wait until typing pauses
   });
   suggest();                              // also when the edit page opens

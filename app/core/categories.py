@@ -113,6 +113,8 @@ CATEGORY_KEYWORDS = {
     "productivity": "Software", "software": "Software",
     "fitness": "Health", "gym": "Health", "workout": "Health",
     "meditation": "Health", "medical": "Health", "wellness": "Health", "health": "Health",
+    "cycling": "Health", "running": "Health", "yoga": "Health", "nutrition": "Health",
+    "password": "Software", "antivirus": "Software",
     "news": "News", "magazine": "News", "book": "News", "reading": "News", "newspaper": "News",
     "learn": "Education", "course": "Education", "language": "Education",
     "school": "Education", "study": "Education", "education": "Education",
@@ -213,6 +215,33 @@ def _find_keyword(words, keywords):
             if len(keyword) >= 3 and word.startswith(keyword):
                 return category
     return None
+
+
+# ============================================================
+# 4. Short descriptions found online ("video streaming service") -> category.
+#    The description must sound like a product or service, so that a name that
+#    also means something else ("Nebula": "genus of insects") is not misread.
+# ============================================================
+SERVICE_WORDS = (
+    "service", "software", "app", "application", "platform", "website", "site", "streaming",
+    "game", "subscription", "magazine", "newspaper", "network", "podcast", "tool", "program",
+    "company", "brand", "provider", "membership", "channel", "manager", "library",
+)
+
+
+def category_from_description(description):
+    """
+    A standard category from a one-line description of a service, or None.
+    "video streaming service" -> "Entertainment"; "project management software" -> "Software";
+    "genus of insects" -> None (does not describe a service)
+    """
+    if not isinstance(description, str) or not description.strip():
+        return None
+    words = "".join(ch if ch.isalnum() else " " for ch in description.lower()).split()
+    # Whole words or plurals only: "apps" counts, "apple" does not
+    if not any(word in SERVICE_WORDS or (word.endswith("s") and word[:-1] in SERVICE_WORDS) for word in words):
+        return None
+    return suggest_from_keywords(description)
 
 
 def suggest_from_keywords(text):

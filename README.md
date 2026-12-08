@@ -48,6 +48,12 @@ add subscriptions yourself, or press **Load sample data** on the dashboard.
 - Subscriptions: add, edit, delete, search and sort. Leave the category empty and
   it is detected from the name ("Netflix" -> Entertainment); while typing, the form
   suggests a category ("amazon" -> Amazon Music, Amazon Prime, ...).
+- Category suggestions, in this order: the category **you** picked for that name
+  before (change it once and it is remembered), the built-in list of well-known
+  services, then a short **online lookup** on Wikidata for names it does not know
+  ("Mubi" -> "video streaming service" -> Entertainment; Chinese names work too).
+  The form shows what Wikidata said, and the suggestion is only used if you click
+  it or leave the category empty. Only the name is sent; answers are cached.
 - Dashboard: monthly and yearly totals, spending by category, payments due this week.
   Payment dates in the past roll forward to the next renewal automatically.
 - Renewal reminders: anything due within 1, 3 or 7 days (your choice), plus a 30-day
@@ -138,7 +144,7 @@ browser keeps the session cookie for the other calls.
 | GET, POST | `/api/subscriptions` | List / add subscriptions |
 | GET, PATCH, DELETE | `/api/subscriptions/{id}` | Read / change / remove one |
 | GET | `/api/summary?days=7` | Totals, categories, upcoming payments |
-| GET | `/api/categories/suggest?name=...` | Category suggestion for a name |
+| GET | `/api/categories/suggest?name=...&online=true` | Category suggestion for a name (`source`: yours / known / online) |
 | GET, PUT | `/api/budget` | Read / set the monthly budget (`null` removes it) |
 | GET | `/api/reminders` | Upcoming renewals worth a reminder (uses your reminder settings) |
 | GET | `/api/notifications` | Your reminders and how many are unread |
@@ -181,6 +187,7 @@ app/
   services/      Operations shared by the web pages and the API
     users.py       accounts and sign-in
     subscriptions.py  validated create / update / delete, always per user
+    category_lookup.py  category suggestions: your earlier choices, known services, Wikidata
     csv_transfer.py   CSV export, and import with preview
     mailbox.py     read-only IMAP fetch for Gmail / Yahoo / iCloud / AOL, scan rate limit
     gmail_api.py   Sign in with Google (OAuth) and the Gmail API, paced to Gmail's quota
@@ -219,6 +226,10 @@ instance/        local database and secret key (created on first run, not in Git
 - **Old databases are upgraded in place.** When the app starts, new tables are
   created and new columns are added to existing tables (never renamed or removed),
   so an existing `instance/app.db` keeps all its data.
+- **Online help, offline first.** An unknown service name may be looked up on
+  Wikidata, but known names never are, a slow network gives up after 3 seconds
+  (the category is then "Other"), and the rules that turn a description into a
+  category live in `app/core` like all the others.
 - **Stored dates are anchors.** A subscription keeps its original due date;
   upcoming dates are calculated from it, so a date in the past never needs
   updating and month-end dates never drift.
@@ -240,6 +251,10 @@ instance/        local database and secret key (created on first run, not in Git
 - Reminder emails: the SMTP password comes only from an environment variable. Emails
   are built with Python's `EmailMessage`, which rejects line breaks in headers, and
   names are HTML-escaped in the email body.
+- Category lookups send only the service name to Wikidata (never a price, note,
+  account or user name), only for signed-in users, at most 30 per user every 10
+  minutes. The shared cache stores the name and Wikidata's public description,
+  not who asked. Set `SD_CATEGORY_LOOKUP=off` to never look anything up online.
 - Email scan:
   - The app password is used for one scan and never saved or logged; you can
     revoke it in your email account at any time.
@@ -268,3 +283,4 @@ instance/        local database and secret key (created on first run, not in Git
 | `SD_MAIL_FROM` | `SD_SMTP_USER` | Sender address of reminder emails |
 | `SD_BASE_URL` | `http://127.0.0.1:8000` | The app's address, for links in emails |
 | `SD_REMINDER_INTERVAL_MINUTES` | `60` | How often the server checks reminders (`0` = never) |
+| `SD_CATEGORY_LOOKUP` | `on` | Look unknown service names up on Wikidata (`off` = never) |

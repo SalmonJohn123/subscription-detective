@@ -5,14 +5,16 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.billing import CYCLES, monthly_cost
 from app.core.categories import STANDARD_NAMES
 from app.db import get_db
-from app.deps import get_today, require_web_user
+from app.deps import category_lookup, get_today, require_web_user
 from app.models import Subscription, User
+from app.services.category_lookup import Lookup
 from app.security import read_form
 from app.services import notifications
 from app.services import subscriptions as service
@@ -78,12 +80,14 @@ def new_page(request: Request, user: User = Depends(require_web_user), db: Sessi
 
 
 @router.post("/new", response_class=HTMLResponse)
-async def create(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+async def create(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db),
+                 lookup: Lookup | None = Depends(category_lookup)):
     form = await read_form(request)
     clean, errors = service.validate_fields(form)
     if not errors:
         try:
-            sub = service.create_subscription(db, user, clean)
+            # In a worker thread: an empty category may mean a short wait for an online lookup
+            sub = await run_in_threadpool(service.create_subscription, db, user, clean, lookup=lookup)
         except service.DuplicateNameError as error:
             errors["name"] = str(error)
         else:

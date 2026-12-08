@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import User
+from app.services.category_lookup import Lookup, limited
 
 
 class LoginRequired(Exception):
@@ -46,6 +47,16 @@ def require_web_user(request: Request, user: User | None = Depends(current_user)
     if user is None:
         raise LoginRequired(next_path=request.url.path)
     return user
+
+
+def category_lookup(request: Request, user: User | None = Depends(current_user)) -> Lookup | None:
+    """The online category lookup for a signed-in user (None when it is switched off),
+    limited to a few lookups per user every few minutes."""
+    lookup = request.app.state.category_lookup
+    if lookup is None or user is None:
+        return None
+    throttle = request.app.state.lookup_throttle
+    return limited(lookup, lambda: throttle.allow(user.id))
 
 
 def get_today(request: Request) -> date:

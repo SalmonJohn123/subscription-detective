@@ -52,6 +52,9 @@ class User(Base):
     notifications: Mapped[list[Notification]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+    category_choices: Mapped[list[CategoryChoice]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
 
     @property
     def monthly_budget(self) -> Decimal | None:
@@ -131,3 +134,31 @@ class Notification(Base):
     @property
     def unread(self) -> bool:
         return self.read_at is None
+
+
+class CategoryChoice(Base):
+    """The category a user picked for a subscription name, so the same name gets
+    the same category next time (for example after deleting and adding it again,
+    or when it turns up in an email scan or a CSV file)."""
+
+    __tablename__ = "category_choices"
+    __table_args__ = (UniqueConstraint("user_id", "name_key", name="uq_category_choice"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name_key: Mapped[str] = mapped_column(String(60))       # lowercase subscription name
+    category: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ServiceLookup(Base):
+    """What an online lookup said about a service name ("mubi" -> "video streaming
+    service"), so each name is looked up at most once in a while. Shared by all
+    users: it holds only the service name and a public description, never who asked."""
+
+    __tablename__ = "service_lookups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name_key: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    description: Mapped[str | None] = mapped_column(String(250), nullable=True)   # None: nothing found
+    looked_up_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

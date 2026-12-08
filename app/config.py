@@ -52,6 +52,9 @@ class Settings:
     # How often the server checks for reminders to send; 0 = never (tests, or when an
     # outside scheduler runs "python -m app.reminders" instead)
     reminder_interval_minutes: int = 0
+    # Look up unknown service names on Wikidata to suggest a category (only the
+    # name is sent). Off by default so tests never use the network.
+    category_lookup: bool = False
 
 
 def load_settings() -> Settings:
@@ -68,4 +71,5 @@ def load_settings() -> Settings:
         outbox_dir=INSTANCE_DIR / "outbox",
         base_url=(os.environ.get("SD_BASE_URL") or "http://127.0.0.1:8000").rstrip("/"),
         reminder_interval_minutes=int(os.environ.get("SD_REMINDER_INTERVAL_MINUTES") or 60),
+        category_lookup=(os.environ.get("SD_CATEGORY_LOOKUP") or "on").strip().lower() not in ("0", "off", "no", "false"),
     )

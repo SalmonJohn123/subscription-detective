@@ -1,5 +1,11 @@
 # Subscription Detective
 
+## Native iPhone app
+
+The English SwiftUI app lives in [`ios/`](ios/README.md). Open
+`ios/SubscriptionDetective.xcodeproj` in Xcode and run it on an iPhone simulator
+with the local API running. See the iOS guide for setup, demo credentials and tests.
+
 A small web app for tracking recurring subscriptions: what you pay per month
 and per year, which renewals are coming up, and how much you could save.
 

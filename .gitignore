@@ -21,3 +21,10 @@ htmlcov/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Xcode local state and build products
+ios/build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult

@@ -1,0 +1,88 @@
+import Foundation
+
+struct Money: Codable, Hashable {
+    let value: Decimal
+    init(_ value: Decimal) { self.value = value }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self), let decimal = Decimal(string: string, locale: Locale(identifier: "en_US_POSIX")) {
+            value = decimal
+        } else { value = try container.decode(Decimal.self) }
+    }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(NSDecimalNumber(decimal: value).stringValue)
+    }
+    var double: Double { NSDecimalNumber(decimal: value).doubleValue }
+    var formatted: String { value.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US"))) }
+    var raw: String { NSDecimalNumber(decimal: value).stringValue }
+    static let zero = Money(0)
+}
+struct Account: Decodable { let id: Int; let username: String }
+struct Subscription: Decodable, Identifiable {
+    let id: Int; let name: String; let cost: Money; let billingCycle: String
+    let category: String; let nextPayment: String; let notes: String?
+    let monthlyCost: Money; let annualCost: Money
+}
+struct Payment: Decodable, Identifiable {
+    let date: String; let subscriptionId: Int; let name: String; let amount: Money
+    var id: String { "\(subscriptionId)-\(date)" }
+}
+struct Summary: Decodable {
+    let count: Int; let totalMonthly: Money; let totalAnnual: Money
+    let byCategory: [String: Money]; let upcoming: [Payment]
+}
+struct BudgetStatus: Decodable {
+    let budget: Money; let spent: Money; let remaining: Money; let percent: Int; let level: String
+}
+struct Budget: Decodable { let monthlyBudget: Money?; let status: BudgetStatus? }
+struct CashMonth: Decodable, Identifiable {
+    let month: String; let amount: Money
+    var id: String { month }
+}
+struct CalendarDay: Decodable, Identifiable {
+    let date: String; let total: Money; let payments: [Payment]
+    var id: String { date }
+}
+struct RenewalCalendar: Decodable { let month: String; let total: Money; let days: [CalendarDay] }
+struct Notice: Decodable, Identifiable {
+    let id: Int; let kind: String; let subscriptionId: Int; let name: String
+    let dueDate: String; let daysLeft: Int; let amount: Money; let unread: Bool; let emailed: Bool
+}
+struct Notices: Decodable { let unread: Int; let notifications: [Notice] }
+struct ReminderSettings: Codable {
+    var email: String?; var remindEmail: Bool; var remindDays: Int; var remindBig: Bool
+}
+struct ImportRow: Decodable, Identifiable {
+    let line: Int; let status: String; let name: String; let category: String; let errors: [String: String]
+    var id: Int { line }
+}
+struct ImportReport: Decodable {
+    let applied: Bool; let counts: [String: Int]; let ignoredColumns: [String]; let rows: [ImportRow]
+}
+struct EmailEvidence: Decodable { let date: String; let sender: String; let subject: String }
+struct ScanSuggestion: Decodable, Identifiable {
+    let name: String; let status: String; let cost: Money?; let currency: String
+    let billingCycle: String; let cycleGuessed: Bool; let nextPayment: String
+    let nextPaymentEstimated: Bool; let category: String; let kind: String
+    let confidence: String; let note: String; let emails: [EmailEvidence]
+    var id: String { name + nextPayment + kind }
+}
+struct ScanResult: Decodable { let emailsChecked: Int; let since: String; let suggestions: [ScanSuggestion] }
+struct CancelDestination: Decodable { let url: URL; let official: Bool }
+struct CategorySuggestion: Decodable { let suggested: String? }
+struct Upload { let name: String; let data: Data }
+
+// Date-only values deliberately avoid UTC conversion, which can shift renewal dates.
+enum Dates {
+    static var calendar: Calendar { Calendar(identifier: .gregorian) }
+    static func formatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter(); f.calendar = calendar; f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = format; return f
+    }
+    static func parse(_ string: String) -> Date { formatter("yyyy-MM-dd").date(from: string) ?? Date() }
+    static func key(_ date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
+    static func month(_ date: Date) -> String { formatter("yyyy-MM").string(from: date) }
+    static func label(_ string: String) -> String { formatter("MMM d, yyyy").string(from: parse(string)) }
+    static func short(_ string: String) -> String { formatter("MMM d").string(from: parse(string)) }
+}

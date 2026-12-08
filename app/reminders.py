@@ -1,7 +1,8 @@
 """
 Run the reminder job once, for every user, then exit:
 
-    .venv/Scripts/python.exe -m app.reminders
+    .venv/Scripts/python.exe -m app.reminders     (Windows)
+    .venv/bin/python -m app.reminders             (macOS)
 
 The web server already does this every hour while it runs. This command is for when
 it should happen without the server: Windows Task Scheduler, cron, or a hosting

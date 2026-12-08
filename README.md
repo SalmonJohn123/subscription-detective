@@ -17,9 +17,16 @@ and category logic now lives in `app/core/` and powers a FastAPI web app.
 | 5 | Email scan (last 30 days) | Done |
 | 6 | Reminder notifications (in the app and by email) | Done |
 
-## Getting started (Windows, PowerShell)
+## Getting started
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer. The same code runs on Windows and macOS; only the
+path to the virtual environment's Python differs:
+
+| | Windows (PowerShell) | macOS (Terminal) |
+|---|---|---|
+| Python in `.venv` | `.venv\Scripts\python.exe` | `.venv/bin/python` |
+
+**Windows (PowerShell)**
 
 ```powershell
 # 1. Create a virtual environment (an isolated place for this project's packages)
@@ -32,6 +39,23 @@ py -m venv .venv
 .venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
+**macOS (Terminal)** — install Python from python.org or with `brew install python` first.
+
+```bash
+# 1. Create a virtual environment
+python3 -m venv .venv
+
+# 2. Install the app plus the test tools
+.venv/bin/python -m pip install -e ".[dev]"
+
+# 3. Start the development server
+.venv/bin/python -m uvicorn app.main:app --reload
+```
+
+In the rest of this file, commands are shown for Windows; on a Mac use
+`.venv/bin/python` instead of `.venv\Scripts\python.exe` (and `export NAME=value`
+instead of `$env:NAME = "value"`).
+
 Then open:
 
 - http://127.0.0.1:8000 — the web app
@@ -41,6 +65,21 @@ Stop the server with `Ctrl+C`.
 
 Create an account at http://127.0.0.1:8000/register. A new account is empty:
 add subscriptions yourself, or press **Load sample data** on the dashboard.
+
+### Moving to another computer
+
+Git holds the code only. Your data and keys live in `instance/` (database,
+`secret_key`, `google_client.json`), which is never committed, and `.venv/` only
+works on the computer that made it. So on the new computer:
+
+1. `git clone` the repository (or copy the folder **without** `.venv/`).
+2. Create `.venv` and install, as above.
+3. Copy the old `instance/` folder into the project folder (USB stick, AirDrop...)
+   to keep your subscriptions, sign-ins and the Google client. Without it the app
+   starts with an empty database.
+
+Keep the project out of folders synced by OneDrive / iCloud Drive / Dropbox on both
+computers: syncing a live SQLite database between two machines can damage it.
 
 ## Features so far
 
@@ -122,12 +161,21 @@ $env:SD_SMTP_PASSWORD = "the 16-character app password"
 .venv\Scripts\python.exe -m uvicorn app.main:app
 ```
 
+```bash
+# macOS
+export SD_SMTP_HOST=smtp.gmail.com SD_SMTP_USER=you@gmail.com
+export SD_SMTP_PASSWORD="the 16-character app password"
+.venv/bin/python -m uvicorn app.main:app
+```
+
 The password is read from the environment only; it is never stored or shown. To run
-the reminder job without the server (Windows Task Scheduler, cron, a hosting
-platform's scheduled job), use the command below. Running it twice sends nothing twice.
+the reminder job without the server (Windows Task Scheduler, cron on macOS, a
+hosting platform's scheduled job), use the command below. Running it twice sends
+nothing twice.
 
 ```powershell
-.venv\Scripts\python.exe -m app.reminders
+.venv\Scripts\python.exe -m app.reminders     # Windows
+.venv/bin/python -m app.reminders               # macOS
 ```
 
 ## Using the API
@@ -165,7 +213,8 @@ Sign in with Google is a browser redirect, so it is on the web page only. The sc
 ## Running the tests
 
 ```powershell
-.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m pytest     # Windows
+.venv/bin/python -m pytest              # macOS
 ```
 
 Each test gets its own temporary database, so tests never touch your real data.

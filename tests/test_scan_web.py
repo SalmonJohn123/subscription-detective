@@ -133,6 +133,11 @@ def test_mailbox_scan_api(alice, fake_imap, scan_day, db_session):
     assert "Your list says $10.99; the latest email says $11.99." == by_name["Spotify"]["note"]
     assert by_name["Hulu"]["status"] == "cancelled"
     assert by_name["Duolingo"]["kind"] == "trial"
+    # every email can be opened: in Gmail (the signed-in account) or in Apple Mail
+    evidence = by_name["Netflix"]["emails"][0]
+    assert evidence["message_id"].endswith("@mail.example.com")
+    assert evidence["link"].startswith("https://mail.google.com/mail/u/?authuser=me%40gmail.com#search/rfc822msgid%3A")
+    assert evidence["mail_app_link"] == "message://%3C" + evidence["message_id"].replace("@", "%40") + "%3E"
     assert GOOD_PASSWORD not in response.text
     # nothing was added, and the password was not stored anywhere
     assert db_session.query(Subscription).count() == 1
@@ -225,6 +230,21 @@ def test_web_upload_scan(alice, scan_day):
     assert page.status_code == 200
     assert 'value="Spotify"' in page.text and 'value="Acme Cloud Storage"' in page.text
     assert "estimated" in page.text                                       # PayPal email had no renewal date
+    assert "mail.google.com" not in page.text                             # files have no webmail to link to
+
+
+def test_web_mailbox_results_link_to_each_email(alice, fake_imap, scan_day):
+    token = csrf_from(alice.get("/scan").text)
+    page = alice.post("/scan/mailbox", data={"csrf_token": token, "provider": "gmail", "email": "me@gmail.com",
+                                             "app_password": GOOD_PASSWORD, "days": "30"})
+    assert page.status_code == 200
+    assert re.search(r'<a href="https://mail.google.com/mail/u/\?authuser=me%40gmail.com#search/rfc822msgid%3A'
+                     r'[^"]+" target="_blank" rel="noopener noreferrer">Your Netflix payment receipt</a>', page.text)
+
+
+def test_other_providers_have_no_webmail_link(fake_imap):
+    messages = fetch_recent("yahoo", "me@yahoo.com", GOOD_PASSWORD, since=date(2026, 11, 6))
+    assert messages and all(m.message_id and not m.link for m in messages)
 
 
 def test_add_reports_bad_rows(alice):

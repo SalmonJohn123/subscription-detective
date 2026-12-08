@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -14,6 +15,12 @@ struct ScanView: View {
     @State private var error: String?
     @State private var editing: ScanSuggestion?
     @State private var added = Set<String>()
+    @State private var google: GoogleStatus?
+    @State private var useAppPassword = false
+    @State private var waitingForGoogle = false
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    /// Gmail with Sign in with Google (read-only Gmail API) instead of an app password
+    private var gmailSignIn: Bool { provider == "gmail" && google?.ready == true && !useAppPassword }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -25,15 +32,24 @@ struct ScanView: View {
                     }
                     VStack(spacing: 16) {
                         Picker("Email provider", selection: $provider) { Text("Gmail").tag("gmail"); Text("Yahoo").tag("yahoo"); Text("iCloud").tag("icloud"); Text("AOL").tag("aol") }.pickerStyle(.segmented)
-                        TextField("Email address", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Divider()
-                        SecureField("App password", text: $password).textContentType(.password)
-                        Picker("Look back", selection: $days) { ForEach([7, 30, 60, 90], id: \.self) { Text("Last \($0) days").tag($0) } }
-                        Text("Use a provider-generated app password. Your inbox is read-only; the password is used once and is not saved. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
-                        Button { scanMailbox() } label: { HStack { if busy { ProgressView() }; Text(busy ? "Scanning your emails…" : "Scan inbox") } }.buttonStyle(PrimaryButton()).disabled(busy || email.isEmpty || password.isEmpty)
+                        if gmailSignIn {
+                            Picker("Look back", selection: $days) { ForEach([7, 30, 60, 90], id: \.self) { Text("Last \($0) days").tag($0) } }
+                            Text("Sign in with Google and allow read-only access. No password needed: access is withdrawn right after the scan, and only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
+                            Button { connectGmail() } label: { HStack { if busy { ProgressView() } else { Image(systemName: "envelope.badge.shield.half.filled") }; Text(waitingForGoogle ? "Waiting for Google…" : busy ? "Scanning your Gmail…" : "Connect Gmail") } }
+                                .buttonStyle(PrimaryButton()).disabled(busy).accessibilityIdentifier("connectGmail")
+                            Button("Use an app password instead") { useAppPassword = true }.font(.caption).foregroundStyle(Palette.muted)
+                        } else {
+                            TextField("Email address", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            Divider()
+                            SecureField("App password", text: $password).textContentType(.password)
+                            Picker("Look back", selection: $days) { ForEach([7, 30, 60, 90], id: \.self) { Text("Last \($0) days").tag($0) } }
+                            Text("Use a provider-generated app password. Your inbox is read-only; the password is used once and is not saved. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
+                            Button { scanMailbox() } label: { HStack { if busy { ProgressView() }; Text(busy ? "Scanning your emails…" : "Scan inbox") } }.buttonStyle(PrimaryButton()).disabled(busy || email.isEmpty || password.isEmpty)
+                            if provider == "gmail" && google?.ready == true { Button("Connect Gmail with Google instead") { useAppPassword = false }.font(.caption).foregroundStyle(Palette.muted) }
+                            if provider == "gmail" && google?.ready == false { Text("Connect Gmail (Sign in with Google) isn't set up on your server yet: it needs instance/google_client.json. See the README.").font(.caption).foregroundStyle(Palette.muted) }
+                        }
                     }.card().disabled(busy)
                     Button { importing = true } label: { Label("Scan .eml or .mbox files", systemImage: "doc.badge.magnifyingglass") }.frame(maxWidth: .infinity).padding(16).background(Palette.sage, in: RoundedRectangle(cornerRadius: 18)).disabled(busy)
-                    Text("Google sign-in is available in the web version. Here, use an app password or exported email files.").font(.caption).foregroundStyle(Palette.muted)
                     if busy { Text("Large inbox scans can take a minute or two.").font(.caption).foregroundStyle(Palette.muted) }
                     if let error { ErrorMessage(text: error) }
                     if let result {
@@ -44,7 +60,7 @@ struct ScanView: View {
                                 HStack { BrandIcon(name: suggestion.name); VStack(alignment: .leading, spacing: 5) { Text(suggestion.name).font(.headline); Text("\(suggestion.currency) \(suggestion.cost?.raw ?? "Unknown amount") · \(suggestion.billingCycle)").font(.caption).foregroundStyle(Palette.muted) }; Spacer() }
                                 Text("\(suggestion.status.uppercased()) · \(suggestion.confidence.uppercased()) CONFIDENCE").font(.system(size: 9, weight: .semibold)).tracking(0.8)
                                 if !suggestion.note.isEmpty { Text(suggestion.note).font(.caption).foregroundStyle(Palette.muted) }
-                                DisclosureGroup("Email evidence") { ForEach(Array(suggestion.emails.enumerated()), id: \.offset) { _, mail in VStack(alignment: .leading, spacing: 5) { Text(mail.subject).font(.caption.weight(.medium)); Text("\(mail.sender) · \(Dates.short(mail.date))").font(.caption2).foregroundStyle(Palette.muted) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5) } }.font(.caption)
+                                DisclosureGroup("Email evidence") { ForEach(Array(suggestion.emails.enumerated()), id: \.offset) { _, mail in EmailEvidenceRow(mail: mail) { error = $0 } } }.font(.caption)
                                 if suggestion.status == "new" {
                                     Button(added.contains(suggestion.id) ? "Added to your plans" : "Review & add") { editing = suggestion }.buttonStyle(PrimaryButton()).disabled(added.contains(suggestion.id))
                                 } else if suggestion.status == "tracked" { Text("Already tracked — review changes in your Plans tab.").font(.caption).foregroundStyle(Palette.muted) }
@@ -63,14 +79,77 @@ struct ScanView: View {
                     } catch { self.error = error.localizedDescription }
                 }
                 .sheet(item: $editing) { suggestion in SubscriptionEditor(suggestion: suggestion, onSaved: { added.insert(suggestion.id) }) }
+                .task { google = try? await store.api.request("/api/scan/google") }
+        }
+    }
+    /// Google's page opens in a sign-in browser; Google sends it back to the server, which hands
+    /// back to the app (subscriptiondetective://gmail?state=…). The server then reads Gmail.
+    func connectGmail() {
+        busy = true; error = nil
+        Task {
+            defer { busy = false; waitingForGoogle = false }
+            do {
+                let start: GoogleStart = try await store.api.request("/api/scan/google/start", method: "POST", body: ["days": days])
+                waitingForGoogle = true
+                let callback = try await webAuthenticationSession.authenticate(using: start.authUrl, callbackURLScheme: start.callbackScheme, preferredBrowserSession: .shared)
+                waitingForGoogle = false
+                guard let state = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value else {
+                    throw APIError(status: 0, message: "Google sign-in did not finish. Please try again.")
+                }
+                result = try await store.api.request("/api/scan/google/finish", method: "POST", body: ["state": state], timeout: 150); added = []
+            } catch let failure as ASWebAuthenticationSessionError where failure.code == .canceledLogin {
+                // closed the Google page: nothing to report
+            } catch {
+                self.error = error.localizedDescription
+                if (error as? APIError)?.status == 401 { store.handle(error) }
+            }
         }
     }
     func scanMailbox() {
         busy = true; error = nil; let oneUsePassword = password; password = ""
         Task {
-            do { result = try await store.api.request("/api/scan/mailbox", method: "POST", body: ["provider": provider, "email": email, "app_password": oneUsePassword, "days": days]); added = [] }
+            do { result = try await store.api.request("/api/scan/mailbox", method: "POST", body: ["provider": provider, "email": email, "app_password": oneUsePassword, "days": days], timeout: 150); added = [] }
             catch { self.error = error.localizedDescription; if (error as? APIError)?.status == 401 { store.handle(error) } }
             busy = false
+        }
+    }
+}
+/// One email a suggestion came from. Tap it to open the email itself: in Gmail on the web
+/// (Gmail scans) or in the Mail app (any account that is also set up in Mail).
+struct EmailEvidenceRow: View {
+    let mail: EmailEvidence
+    var onFail: (String) -> Void = { _ in }
+    @Environment(\.openURL) private var openURL
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(mail.subject).font(.caption.weight(.medium)).multilineTextAlignment(.leading)
+            Text("\(mail.sender) · \(Dates.short(mail.date))").font(.caption2).foregroundStyle(Palette.muted)
+        }
+    }
+    var body: some View {
+        Group {
+            if mail.link == nil && mail.mailAppLink == nil {
+                details
+            } else {
+                Menu {
+                    if let link = mail.link { Button { open(link, app: "Gmail") } label: { Label("Open in Gmail", systemImage: "safari") } }
+                    if let link = mail.mailAppLink { Button { open(link, app: "Mail") } label: { Label("Open in Mail", systemImage: "envelope") } }
+                } label: {
+                    HStack(alignment: .top) {
+                        details
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.forward.square").font(.caption).foregroundStyle(Palette.muted)
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open email: \(mail.subject)")
+                .accessibilityIdentifier("email-evidence-link")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+    }
+    private func open(_ url: URL, app: String) {
+        openURL(url) { accepted in
+            if !accepted { onFail(app == "Mail" ? "The Mail app could not open this email. Add this email account to Mail, or open it in Gmail." : "Could not open \(app).") }
         }
     }
 }

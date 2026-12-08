@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 from email import message_from_bytes, policy
 
-from app.core.email_scan import MailMessage, looks_relevant, parse_message
+from app.core.email_scan import MailMessage, gmail_link, looks_relevant, parse_message
 
 
 @dataclass(frozen=True)
@@ -116,6 +116,8 @@ def fetch_recent(provider_key: str, address: str, password: str, since: date) ->
                 if isinstance(item, tuple) and len(item) == 2:
                     message = parse_message(item[1])
                     if message:
+                        if provider_key == "gmail":
+                            message.link = gmail_link(message.message_id, address.strip())
                         messages.append(message)
         return messages
     except (OSError, imaplib.IMAP4.error):

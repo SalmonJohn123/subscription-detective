@@ -54,7 +54,7 @@ final class AppFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["authenticate"].waitForExistence(timeout: 10))
         app.textFields["username"].tap(); app.textFields["username"].typeText(username)
         app.secureTextFields["password"].tap(); app.secureTextFields["password"].typeText("LocalTest-2026!")
-        app.swipeUp(); app.buttons["authenticate"].tap()
+        app.buttons["authenticate"].tap()
         XCTAssertTrue(app.buttons["addPlan"].waitForExistence(timeout: 15))
     }
     @MainActor private func capture(_ app: XCUIApplication, _ name: String) {

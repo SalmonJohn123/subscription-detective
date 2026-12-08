@@ -164,6 +164,7 @@ def test_sign_in_scan_and_revoke(alice, google, google_ready, db_session):
     for name in ("Netflix", "Spotify", "Duolingo", "Hulu"):
         assert name in page.text
     assert TOKEN not in page.text and CLIENT_SECRET not in page.text
+    assert 'href="https://mail.google.com/mail/u/#search/rfc822msgid%3A' in page.text   # opens each email in Gmail
 
     token_call = next(c for c in google.calls if c[1] == gmail_api.TOKEN_URL)
     assert token_call[2]["redirect_uri"] == CALLBACK and token_call[2]["grant_type"] == "authorization_code"
@@ -299,3 +300,79 @@ def test_many_matches_check_sender_and_subject_first(google, monkeypatch):
     messages = gmail_api.fetch_recent(TOKEN, date(2026, 11, 6))
     assert len(google.urls("format=metadata")) == 5        # 5 matches > 3, so headers first
     assert len(google.urls("format=raw")) == 3 == len(messages)
+
+
+# ============================================================
+# Sign in with Google from the iPhone app
+# ============================================================
+def app_start(client, days=30):
+    response = client.post("/api/scan/google/start", json={"days": days})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["callback_scheme"] == "subscriptiondetective"
+    return parse_qs(urlsplit(data["auth_url"]).query)
+
+
+def test_app_google_status(alice, app, tmp_path):
+    assert alice.get("/api/scan/google").json() == {"ready": False, "redirect_uri": CALLBACK}
+    app.state.settings.google_client_file = write_client(tmp_path / "google_client.json")
+    assert alice.get("/api/scan/google").json()["ready"] is True
+
+
+def test_app_sign_in_scan_and_revoke(alice, make_client, google, google_ready, db_session):
+    query = app_start(alice, days=60)
+    assert query["redirect_uri"] == [CALLBACK] and query["scope"] == [gmail_api.SCOPE]
+    state = query["state"][0]
+
+    # Google sends the sign-in browser back; it has no app cookies
+    browser = make_client()
+    back = browser.get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    assert back.status_code == 303
+    assert back.headers["location"] == f"subscriptiondetective://gmail?state={state}"
+    assert google.calls == []                              # nothing read yet
+
+    response = alice.post("/api/scan/google/finish", json={"state": state})
+    assert response.status_code == 200, response.text
+    names = {s["name"] for s in response.json()["suggestions"]}
+    assert {"Netflix", "Spotify", "Duolingo", "Hulu"} <= names
+    assert response.json()["since"] == "2026-10-07"         # 60 days before Dec 6
+    assert google.calls[-1][:3] == ("POST", gmail_api.REVOKE_URL, {"token": TOKEN})
+    assert db_session.query(Subscription).count() == 0
+    # the state works only once
+    assert alice.post("/api/scan/google/finish", json={"state": state}).status_code == 400
+
+
+def test_app_sign_in_belongs_to_the_user_who_started_it(alice, make_client, google, google_ready):
+    state = app_start(alice)["state"][0]
+    make_client().get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    bob = make_client()
+    bob.post("/api/auth/register", json={"username": "bob", "password": "secret-pass-123"})
+    assert bob.post("/api/scan/google/finish", json={"state": state}).status_code == 400
+    assert google.calls == []
+    assert alice.post("/api/scan/google/finish", json={"state": state}).status_code == 200   # still alice's
+
+
+def test_app_sign_in_cancelled_on_google(alice, make_client, google, google_ready):
+    state = app_start(alice)["state"][0]
+    back = make_client().get(f"/scan/google/callback?error=access_denied&state={state}", follow_redirects=False)
+    assert back.headers["location"].startswith("subscriptiondetective://gmail?")
+    response = alice.post("/api/scan/google/finish", json={"state": state})
+    assert response.status_code == 400 and "cancelled" in response.json()["detail"]
+    assert google.calls == []
+
+
+def test_app_sign_in_needs_google_back_first(alice, google, google_ready):
+    state = app_start(alice)["state"][0]
+    assert alice.post("/api/scan/google/finish", json={"state": state}).status_code == 400
+    assert alice.post("/api/scan/google/finish", json={"state": "made-up"}).status_code == 400
+
+
+def test_app_sign_in_not_set_up_or_signed_out(alice, client, make_client):
+    response = alice.post("/api/scan/google/start", json={"days": 30})
+    assert response.status_code == 400 and "google_client.json" in response.json()["detail"]
+    assert make_client().post("/api/scan/google/start", json={"days": 30}).status_code == 401
+
+
+def test_unknown_state_in_callback_still_needs_web_sign_in(make_client, google_ready):
+    response = make_client().get("/scan/google/callback?code=good-code&state=whatever", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/login")

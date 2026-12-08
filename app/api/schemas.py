@@ -154,10 +154,31 @@ class MailboxScanIn(BaseModel):
     days: int = Field(30, ge=1, le=90, description="How many days back to look")
 
 
+class GoogleStatusOut(BaseModel):
+    ready: bool = Field(description="Sign in with Google is set up on this server")
+    redirect_uri: str = Field(description="The address Google must be allowed to send people back to")
+
+
+class GoogleStartIn(BaseModel):
+    days: int = Field(30, ge=1, le=90, description="How many days back to look")
+
+
+class GoogleStartOut(BaseModel):
+    auth_url: str = Field(description="Open this in a sign-in browser (ASWebAuthenticationSession)")
+    callback_scheme: str = Field(description="Google's answer comes back to <scheme>://gmail?state=...")
+
+
+class GoogleFinishIn(BaseModel):
+    state: str = Field(max_length=200, description="The state from the app callback address")
+
+
 class EmailEvidenceOut(BaseModel):
     date: date
     sender: str
     subject: str
+    message_id: str = Field("", description="The email's Message-ID header (without < >)")
+    link: str | None = Field(None, description="Opens this email in webmail (Gmail), when known")
+    mail_app_link: str | None = Field(None, description="message: link that opens this email in Apple Mail")
 
 
 class ScanSuggestionOut(BaseModel):

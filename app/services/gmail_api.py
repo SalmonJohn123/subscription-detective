@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 import threading
 import time
 import urllib.error
@@ -27,10 +28,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from email import policy
+from email.parser import BytesParser
 from email.utils import parseaddr
 from pathlib import Path
 
-from app.core.email_scan import SENDER_DOMAINS, MailMessage, parse_message, registered_domain
+from app.core.email_scan import SENDER_DOMAINS, MailMessage, gmail_link, parse_message, registered_domain
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -117,6 +120,53 @@ def load_client(path: Path | None) -> GoogleClient | None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return client if client.client_id and client.client_secret else None
+
+
+class AppSignIns:
+    """Google sign-ins started from the iPhone app.
+
+    The app shows Google's page in a separate sign-in browser that has no session
+    cookie, so the web flow (which keeps the state in the session) cannot be used.
+    Instead the state is kept here, tied to the user who started it:
+    start -> Google -> /scan/google/callback stores the one-time code -> back to the
+    app -> the app (signed in as the same user) finishes the scan with the state."""
+
+    TTL_SECONDS = 600
+
+    def __init__(self):
+        self._pending: dict[str, dict] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        for state in [k for k, v in self._pending.items() if now - v["created"] > self.TTL_SECONDS]:
+            del self._pending[state]
+
+    def start(self, user_id: int, days: int) -> str:
+        state = "app-" + secrets.token_urlsafe(24)
+        with self._lock:
+            now = time.monotonic()
+            self._prune(now)
+            self._pending[state] = {"user_id": user_id, "days": days, "created": now, "code": "", "error": ""}
+        return state
+
+    def receive(self, state: str, code: str, error: str) -> bool:
+        """Google came back. True if `state` belongs to a sign-in started in the app."""
+        with self._lock:
+            self._prune(time.monotonic())
+            pending = self._pending.get(state)
+            if pending is None or pending["code"] or pending["error"]:
+                return False
+            pending["code"], pending["error"] = code, error or ("" if code else "no_code")
+            return True
+
+    def take(self, state: str, user_id: int) -> dict | None:
+        """The finished sign-in, once, and only for the user who started it."""
+        with self._lock:
+            self._prune(time.monotonic())
+            pending = self._pending.get(state)
+            if pending is None or pending["user_id"] != user_id or not (pending["code"] or pending["error"]):
+                return None
+            return self._pending.pop(state)
 
 
 def authorization_url(client: GoogleClient, redirect_uri: str, state: str) -> str:
@@ -270,7 +320,14 @@ def _full_message(token: str, message_id: str) -> MailMessage | None:
         data = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
     except ValueError:
         return None
-    return parse_message(data)
+    message = parse_message(data)
+    if message:
+        # Gmail adds Delivered-To: the signed-in address, so the link opens the right account
+        headers = BytesParser(policy=policy.default).parsebytes(data, headersonly=True)
+        _, account = parseaddr(str(headers.get("Delivered-To", "") or ""))
+        message.link = (gmail_link(message.message_id, account)
+                        or f"https://mail.google.com/mail/u/0/#all/{urllib.parse.quote(message_id)}")
+    return message
 
 
 def fetch_recent(token: str, since: date) -> list[MailMessage]:

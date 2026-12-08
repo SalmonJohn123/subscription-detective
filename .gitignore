@@ -28,3 +28,6 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 *.xcresult
+.venv
+.venv.nosync/
+.venv-icloud-old/

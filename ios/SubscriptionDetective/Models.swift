@@ -60,7 +60,12 @@ struct ImportRow: Decodable, Identifiable {
 struct ImportReport: Decodable {
     let applied: Bool; let counts: [String: Int]; let ignoredColumns: [String]; let rows: [ImportRow]
 }
-struct EmailEvidence: Decodable { let date: String; let sender: String; let subject: String }
+struct EmailEvidence: Decodable {
+    let date: String; let sender: String; let subject: String
+    var messageId: String? = nil
+    var link: URL? = nil            // Gmail on the web, when the scan knows the account
+    var mailAppLink: URL? = nil     // message:// link for Apple Mail
+}
 struct ScanSuggestion: Decodable, Identifiable {
     let name: String; let status: String; let cost: Money?; let currency: String
     let billingCycle: String; let cycleGuessed: Bool; let nextPayment: String
@@ -68,6 +73,8 @@ struct ScanSuggestion: Decodable, Identifiable {
     let confidence: String; let note: String; let emails: [EmailEvidence]
     var id: String { name + nextPayment + kind }
 }
+struct GoogleStatus: Decodable { let ready: Bool; let redirectUri: String }
+struct GoogleStart: Decodable { let authUrl: URL; let callbackScheme: String }
 struct ScanResult: Decodable { let emailsChecked: Int; let since: String; let suggestions: [ScanSuggestion] }
 struct CancelDestination: Decodable { let url: URL; let official: Bool }
 struct CategorySuggestion: Decodable { let suggested: String? }

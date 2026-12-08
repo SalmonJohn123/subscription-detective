@@ -23,5 +23,15 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(sub.billingCycle, "monthly")
         XCTAssertNil(sub.notes)
     }
+    @MainActor func testEmailEvidenceDecodesLinks() throws {
+        let client = APIClient(address: APIClient.defaultAddress)
+        let json = #"{"date":"2026-11-15","sender":"Netflix","subject":"Your receipt","message_id":"a@b.com","link":"https://mail.google.com/mail/u/?authuser=me%40gmail.com#search/rfc822msgid%3Aa%40b.com","mail_app_link":"message://%3Ca%40b.com%3E"}"#
+        let mail = try client.decoder.decode(EmailEvidence.self, from: Data(json.utf8))
+        XCTAssertEqual(mail.messageId, "a@b.com")
+        XCTAssertEqual(mail.link?.host, "mail.google.com")
+        XCTAssertEqual(mail.mailAppLink?.scheme, "message")
+        let old = try client.decoder.decode(EmailEvidence.self, from: Data(#"{"date":"2026-11-15","sender":"Netflix","subject":"Your receipt","link":null}"#.utf8))
+        XCTAssertNil(old.link); XCTAssertNil(old.mailAppLink)
+    }
     func testDateOnlyRoundTripDoesNotShiftDay() { for key in ["2026-01-31", "2028-02-29", "2026-12-31"] { XCTAssertEqual(Dates.key(Dates.parse(key)), key) } }
 }

@@ -44,10 +44,12 @@ final class APIClient {
         let url = try Self.validate(address)
         clearCookies(); baseURL = url
     }
-    func data(_ path: String, method: String = "GET", body: [String: Any]? = nil, upload: [Upload]? = nil, field: String = "file") async throws -> Data {
+    /// `timeout`: for slow requests such as mailbox scans, which can take a minute or more.
+    func data(_ path: String, method: String = "GET", body: [String: Any]? = nil, upload: [Upload]? = nil, field: String = "file", timeout: TimeInterval? = nil) async throws -> Data {
         guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               url.host == baseURL.host else { throw APIError(status: 0, message: "Invalid API address.") }
         var request = URLRequest(url: url); request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -73,8 +75,8 @@ final class APIClient {
         }
         return bytes
     }
-    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, upload: [Upload]? = nil, field: String = "file") async throws -> T {
-        let bytes = try await data(path, method: method, body: body, upload: upload, field: field)
+    func request<T: Decodable>(_ path: String, method: String = "GET", body: [String: Any]? = nil, upload: [Upload]? = nil, field: String = "file", timeout: TimeInterval? = nil) async throws -> T {
+        let bytes = try await data(path, method: method, body: body, upload: upload, field: field, timeout: timeout)
         do { return try decoder.decode(T.self, from: bytes) }
         catch { throw APIError(status: 0, message: "The server response doesn't match this app version. \(error.localizedDescription)") }
     }

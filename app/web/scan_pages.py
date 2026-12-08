@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import date, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from app.api.scan import THROTTLED, read_email_files, scan_mailbox
+from app.api.scan import (APP_CALLBACK_SCHEME, GOOGLE_NOT_SET_UP, THROTTLED, google_client, redirect_problem,
+                          read_email_files, scan_mailbox)
 from app.core.billing import CYCLES
 from app.core.email_scan import messages_from_files
 from app.db import get_db
-from app.deps import get_today, require_web_user
+from app.deps import LoginRequired, current_user, get_today, require_web_user
 from app.models import User
 from app.security import read_form, read_form_data
 from app.services import gmail_api
@@ -28,8 +29,6 @@ from app.web.templating import flash, render
 router = APIRouter(prefix="/scan", include_in_schema=False)
 
 DAY_CHOICES = (7, 30, 60, 90)
-GOOGLE_NOT_SET_UP = ("Sign in with Google is not set up. Put the OAuth client file from Google Cloud in "
-                     "instance/google_client.json (see the README).")
 
 
 def _days(value) -> int:
@@ -41,7 +40,7 @@ def _days(value) -> int:
 
 
 def _google_client(request) -> gmail_api.GoogleClient | None:
-    return gmail_api.load_client(request.app.state.settings.google_client_file)
+    return google_client(request)
 
 
 def _scan_page(request, user, *, error=None, provider="gmail", email="", days=30, status_code=200):
@@ -87,14 +86,8 @@ async def google_start(request: Request, user: User = Depends(require_web_user))
     if client is None:
         return _scan_page(request, user, error=GOOGLE_NOT_SET_UP, days=days, status_code=400)
     redirect_uri = str(request.url_for("google_callback"))
-    if redirect_uri not in client.redirect_uris:
-        # Google only sends people back to addresses registered in Google Cloud
-        registered = client.redirect_uris[0] if client.redirect_uris else ""
-        home = "{0.scheme}://{0.netloc}".format(urlsplit(registered)) if registered else ""
-        hint = f"Open the app at {home} instead, or add" if home else "Add"
-        return _scan_page(request, user, days=days, status_code=400, error=(
-            f"Google sign-in is not allowed from this address. {hint} {redirect_uri} as an "
-            "authorized redirect URI of your OAuth client in Google Cloud."))
+    if problem := redirect_problem(client, redirect_uri):
+        return _scan_page(request, user, days=days, status_code=400, error=problem)
     state = secrets.token_urlsafe(24)
     request.session["google_oauth"] = {"state": state, "days": days}
     return RedirectResponse(gmail_api.authorization_url(client, redirect_uri, state), status_code=303)
@@ -102,9 +95,15 @@ async def google_start(request: Request, user: User = Depends(require_web_user))
 
 @router.get("/google/callback", name="google_callback", response_class=HTMLResponse)
 async def google_callback(request: Request, code: str = "", state: str = "", error: str = "",
-                          user: User = Depends(require_web_user), db: Session = Depends(get_db),
+                          user: User | None = Depends(current_user), db: Session = Depends(get_db),
                           today: date = Depends(get_today)):
     """Google sends the user back here with a one-time code."""
+    if state and request.app.state.google_app_signins.receive(state, code, error):
+        # Started in the iPhone app: keep the code for it and hand back to the app,
+        # which then finishes the scan with POST /api/scan/google/finish
+        return RedirectResponse(f"{APP_CALLBACK_SCHEME}://gmail?{urlencode({'state': state})}", status_code=303)
+    if user is None:
+        raise LoginRequired(next_path=request.url.path)
     pending = request.session.pop("google_oauth", None)       # each sign-in can be used once
     if not isinstance(pending, dict) or not state or not secrets.compare_digest(state, str(pending.get("state", ""))):
         return _scan_page(request, user, status_code=400,

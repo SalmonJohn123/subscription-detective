@@ -27,6 +27,7 @@ from app.config import Settings, load_settings
 from app.db import init_db, make_engine, make_session_factory
 from app.deps import LoginRequired, login_redirect_url
 from app.models import User
+from app.services import gmail_api
 from app.services import notifications as reminder_service
 from app.services.category_lookup import wikidata_description
 from app.services.mailbox import ScanThrottle
@@ -89,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = make_session_factory(engine)
     app.state.today = date.today          # tests swap this to pretend it is another day
     app.state.scan_throttle = ScanThrottle()   # limits mailbox sign-ins per user
+    app.state.google_app_signins = gmail_api.AppSignIns()   # Google sign-ins started in the iPhone app
     app.state.mailer = make_mailer(settings)   # sends (or saves) reminder emails
     # Looks unknown service names up on Wikidata to suggest a category (None = switched off)
     app.state.category_lookup = wikidata_description if settings.category_lookup else None

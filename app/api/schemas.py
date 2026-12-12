@@ -176,10 +176,26 @@ class ScanSuggestionOut(BaseModel):
     emails: list[EmailEvidenceOut]
 
 
+class AiRejectedOut(BaseModel):
+    date: date
+    sender: str
+    subject: str
+    kind: str = Field(description="what the model thinks the email is, e.g. promotion or one_time_purchase")
+    reason: str
+
+
+class AiCheckOut(BaseModel):
+    model: str
+    checked: int = Field(description="emails the model answered (similar emails are asked about once)")
+    skipped: str = Field(description="why the check did not run or stopped early; empty when it finished")
+    rejected: list[AiRejectedOut] = Field(description="emails removed because they are not about a subscription")
+
+
 class ScanOut(BaseModel):
     emails_checked: int
     since: date
     suggestions: list[ScanSuggestionOut]
+    ai_check: AiCheckOut | None = Field(None, description="null when the AI check is switched off")
 
 
 class NotificationOut(BaseModel):

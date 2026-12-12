@@ -15,8 +15,9 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from app.api.schemas import EmailEvidenceOut, MailboxScanIn, ScanOut, ScanSuggestionOut
+from app.api.schemas import AiCheckOut, AiRejectedOut, EmailEvidenceOut, MailboxScanIn, ScanOut, ScanSuggestionOut
 from app.core.email_scan import MAX_UPLOAD_BYTES, messages_from_files
 from app.db import get_db
 from app.deps import get_today, require_api_user
@@ -43,6 +44,12 @@ def scan_out(result: ScanReview) -> ScanOut:
             )
             for s in result.suggestions
         ],
+        ai_check=None if result.ai is None else AiCheckOut(
+            model=result.ai.model, checked=result.ai.checked, skipped=result.ai.skipped,
+            rejected=[AiRejectedOut(date=r.message.date, sender=r.message.sender_name or r.message.sender_email,
+                                    subject=r.message.subject, kind=r.kind, reason=r.reason)
+                      for r in result.ai.rejected],
+        ),
     )
 
 
@@ -52,7 +59,7 @@ def scan_mailbox(request: Request, db: Session, user: User, provider: str, addre
     if not request.app.state.scan_throttle.allow(user.id):
         raise PermissionError(THROTTLED)
     messages = fetch_recent(provider, address, password, since=today - timedelta(days=days))
-    return review(db, user, messages, today, days)
+    return review(db, user, messages, today, days, request.app.state.ai_checker)
 
 
 @router.post("/mailbox", response_model=ScanOut)
@@ -85,7 +92,7 @@ async def read_email_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
 
 
 @router.post("/upload", response_model=ScanOut)
-async def upload(files: list[UploadFile] = File(description=".eml files and / or .mbox exports"),
+async def upload(request: Request, files: list[UploadFile] = File(description=".eml files and / or .mbox exports"),
                  days: int = Query(30, ge=1, le=365, description="How many days back to look"),
                  user: User = Depends(require_api_user), db: Session = Depends(get_db),
                  today: date = Depends(get_today)):
@@ -94,4 +101,5 @@ async def upload(files: list[UploadFile] = File(description=".eml files and / or
         messages = messages_from_files(await read_email_files(files))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    return scan_out(review(db, user, messages, today, days))
+    return scan_out(await run_in_threadpool(review, db, user, messages, today, days,
+                                            request.app.state.ai_checker))

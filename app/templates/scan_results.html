@@ -15,6 +15,17 @@
   since {{ result.since | nice_date }}.
   {% if result.suggestions %}Tick the ones to add and correct anything that looks wrong.{% endif %}
 </p>
+{% if result.ai %}
+{% if result.ai.skipped %}<p class="notice ai-note">{{ result.ai.skipped }}</p>{% endif %}
+{% if result.ai.checked %}
+<p class="muted small ai-note">
+  AI check ({{ result.ai.model }}) looked at {{ result.ai.checked }} kind{{ '' if result.ai.checked == 1 else 's' }}
+  of email and filtered out {{ result.ai.rejected | length }} that
+  {{ 'is' if result.ai.rejected | length == 1 else 'are' }} not about a subscription.
+  {% if result.ai.rejected %}<a href="#ai-filtered">See them</a>{% endif %}
+</p>
+{% endif %}
+{% endif %}
 
 {% if not result.suggestions %}
 <section class="card empty">
@@ -99,5 +110,27 @@
     <a href="/subscriptions">Cancel</a>
   </div>
 </form>
+{% endif %}
+
+{% if result.ai and result.ai.rejected %}
+{% set ai_kinds = {"promotion": "Ad or promotion", "one_time_purchase": "One-time purchase",
+                   "newsletter": "Newsletter", "other": "Not a subscription"} %}
+<details class="card ai-filtered" id="ai-filtered">
+  <summary>Filtered out by the AI check ({{ result.ai.rejected | length }})</summary>
+  <p class="muted small">The rules thought these might be billing emails; the AI model thinks they are not
+    about a subscription. If one is wrong, <a href="/subscriptions/new">add it by hand</a>.</p>
+  <ul class="ai-list">
+    {% for r in result.ai.rejected %}
+    <li>
+      <div class="evidence" title="{{ r.message.subject }}">{{ r.message.subject }}</div>
+      <div class="small muted">
+        {{ r.message.sender_name or r.message.sender_email }} · {{ r.message.date | nice_date }}
+        · <span class="tag">{{ ai_kinds.get(r.kind, kind_labels.get(r.kind, r.kind)) }}</span>
+      </div>
+      {% if r.reason %}<div class="small muted">{{ r.reason }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</details>
 {% endif %}
 {% endblock %}

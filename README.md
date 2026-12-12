@@ -121,6 +121,10 @@ computers: syncing a live SQLite database between two machines can damage it.
   added until you tick it and press **Add selected**. Try it with
   [`examples/sample-emails.mbox`](examples/sample-emails.mbox) (made-up emails).
   Outlook.com needs a Microsoft sign-in (OAuth) and is planned for later.
+- AI check for the email scan (optional): a small AI model running on your own
+  computer double-checks what the rules found and removes ads, ride receipts and
+  one-off orders. Removed emails are listed under the results so you can check them.
+  See [AI check](#ai-check).
 
 ## Setting up Sign in with Google
 
@@ -144,6 +148,31 @@ warning; that is expected for your own app.
 Gmail lets each user spend 6,000 quota units a minute (one whole email costs 60), so
 the scan searches on Gmail's side, downloads at most 50 emails (one per kind of
 message), and paces its requests. A scan takes up to about a minute and a half.
+
+## AI check
+
+The email scan's rules look for words like "receipt" and known senders, so they
+also catch ads ("Start your free trial of Premium"), ride receipts from Uber and
+other emails that are not subscriptions. With **Ollama** running, a small AI model
+reads each email the rules picked and answers one question: is this about a
+recurring paid subscription? Everything runs on your computer; no email is sent
+anywhere else.
+
+1. Install Ollama from [ollama.com](https://ollama.com/download) and start it.
+2. Download the model once (about 2.5 GB):
+
+   ```
+   ollama pull qwen3:4b
+   ```
+
+3. Restart the server. The next scan's results say "AI check (qwen3:4b) looked at …".
+
+Without Ollama the scan works as before and the results page says the AI check
+was skipped. To use another model set `SD_OLLAMA_MODEL` (for example `qwen3:8b`,
+more accurate and still fast on a graphics card); to switch the check off set
+`SD_OLLAMA_URL=off`. Similar emails (the same sender and subject apart from
+numbers) are asked about once, and the check gives up after 4 minutes and keeps
+the rest.
 
 ## Reminder emails
 
@@ -243,6 +272,7 @@ app/
     notifications.py  reminders: making them (never twice), the bell, digest emails
     mailer.py      sending email: SMTP, or .eml files in instance/outbox
     scan_review.py    compares scan results with your list (new / already tracked / cancelled)
+    ai_check.py    optional second opinion on scanned emails from a local model (Ollama)
   api/           JSON endpoints (listed at /docs)
   web/           HTML pages, template helpers, SVG chart geometry (charts.py)
   templates/     Jinja2 page templates
@@ -317,6 +347,12 @@ instance/        local database and secret key (created on first run, not in Git
   - Sign in with Google asks only for read-only Gmail access. The sign-in carries a
     random one-time `state` value, so a forged reply is rejected. The access token
     is used for one scan and revoked at Google straight after; no token is stored.
+  - AI check: emails go only to the Ollama server in `SD_OLLAMA_URL`, which is this
+    computer by default (if you point it at another machine, emails travel there).
+    The address comes from configuration, never from a request. The model can only
+    remove suggestions, never add any; an email that tries to instruct the model
+    ("ignore your instructions") can at worst hide a suggestion, and removed emails
+    are listed on the results page.
   - Uploads are limited to 25 MB and 2,000 emails. HTML emails are turned into
     plain text; their scripts, images and links are never loaded.
 
@@ -333,3 +369,5 @@ instance/        local database and secret key (created on first run, not in Git
 | `SD_BASE_URL` | `http://127.0.0.1:8000` | The app's address, for links in emails |
 | `SD_REMINDER_INTERVAL_MINUTES` | `60` | How often the server checks reminders (`0` = never) |
 | `SD_CATEGORY_LOOKUP` | `on` | Look unknown service names up on Wikidata (`off` = never) |
+| `SD_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama server for the email scan's AI check (`off` = no AI check) |
+| `SD_OLLAMA_MODEL` | `qwen3:4b` | Model the AI check uses |

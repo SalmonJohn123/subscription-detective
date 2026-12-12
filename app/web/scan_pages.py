@@ -124,7 +124,8 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
                                            str(request.url_for("google_callback")), today - timedelta(days=days))
     except gmail_api.GmailError as problem:
         return _scan_page(request, user, error=str(problem), days=days, status_code=400)
-    return _results_page(request, user, review(db, user, messages, today, days), "Gmail (signed in with Google)")
+    result = await run_in_threadpool(review, db, user, messages, today, days, request.app.state.ai_checker)
+    return _results_page(request, user, result, "Gmail (signed in with Google)")
 
 
 @router.post("/upload", response_class=HTMLResponse)
@@ -137,7 +138,8 @@ async def scan_upload_page(request: Request, user: User = Depends(require_web_us
         messages = messages_from_files(await read_email_files(uploads))
     except ValueError as error:
         return _scan_page(request, user, error=str(error), days=days, status_code=400)
-    return _results_page(request, user, review(db, user, messages, today, days), "uploaded files")
+    result = await run_in_threadpool(review, db, user, messages, today, days, request.app.state.ai_checker)
+    return _results_page(request, user, result, "uploaded files")
 
 
 @router.post("/add")

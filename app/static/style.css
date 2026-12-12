@@ -419,3 +419,11 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .notification-main { display: grid; gap: 4px; }
 .notification-actions { display: flex; align-items: center; gap: 14px; }
 .settings-section { border-top: 1px solid var(--border); padding-top: 22px; margin-top: 26px; }
+
+/* ---------- Email scan: AI check ---------- */
+.ai-note { margin-top: -6px; }
+.ai-filtered { margin-top: 24px; }
+.ai-filtered summary { cursor: pointer; font-weight: 600; }
+.ai-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.ai-list li { border-top: 1px solid var(--border); padding-top: 10px; }
+.ai-list .evidence { max-width: 100%; }

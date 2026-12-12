@@ -16,6 +16,7 @@ from app.core.email_scan import Candidate, MailMessage, scan
 from app.core.service_links import find_service
 from app.models import Subscription, User
 from app.services import subscriptions as service
+from app.services.ai_check import AiChecker, CheckResult
 
 
 @dataclass
@@ -39,6 +40,7 @@ class ScanReview:
     emails_checked: int
     since: date
     suggestions: list[Suggestion]
+    ai: CheckResult | None = None      # what the AI check removed (None = check switched off)
 
 
 def _find_existing(subs: list[Subscription], name: str) -> Subscription | None:
@@ -50,10 +52,14 @@ def _find_existing(subs: list[Subscription], name: str) -> Subscription | None:
     return None
 
 
-def review(db: Session, user: User, messages: list[MailMessage], today: date, days: int = 30) -> ScanReview:
+def review(db: Session, user: User, messages: list[MailMessage], today: date, days: int = 30,
+           checker: AiChecker | None = None) -> ScanReview:
+    """With a checker, a local AI model first removes emails that are not about a
+    subscription (slow: call this from a worker thread)."""
+    ai = checker.check(messages) if checker else None
     subs = service.list_subscriptions(db, user)
     suggestions = []
-    for candidate in scan(messages, today, days):
+    for candidate in scan(ai.kept if ai else messages, today, days):
         existing = _find_existing(subs, candidate.name)
         note = ""
         if candidate.kind == "cancelled":
@@ -79,4 +85,5 @@ def review(db: Session, user: User, messages: list[MailMessage], today: date, da
 
     order = {"new": 0, "tracked": 1, "cancelled": 2}
     suggestions.sort(key=lambda s: order[s.status])      # scan() already sorted by confidence
-    return ScanReview(emails_checked=len(messages), since=today - timedelta(days=days), suggestions=suggestions)
+    return ScanReview(emails_checked=len(messages), since=today - timedelta(days=days), suggestions=suggestions,
+                      ai=ai)

@@ -28,6 +28,7 @@ from app.db import init_db, make_engine, make_session_factory
 from app.deps import LoginRequired, login_redirect_url
 from app.models import User
 from app.services import notifications as reminder_service
+from app.services.ai_check import make_checker
 from app.services.category_lookup import wikidata_description
 from app.services.mailbox import ScanThrottle
 from app.services.mailer import make_mailer
@@ -93,6 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Looks unknown service names up on Wikidata to suggest a category (None = switched off)
     app.state.category_lookup = wikidata_description if settings.category_lookup else None
     app.state.lookup_throttle = ScanThrottle(limit=30, window=600)
+    # Small local AI model that double-checks email scan results (None = switched off)
+    app.state.ai_checker = make_checker(settings.ollama_url, settings.ollama_model)
 
     # Signed session cookie: remembers who is logged in. The cookie is signed with
     # the secret key, so users can read it but cannot change it (e.g. to another user_id).

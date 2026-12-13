@@ -4,19 +4,23 @@ A native English SwiftUI app for the existing Subscription Detective FastAPI bac
 
 ## Download for teammates
 
-This version is on the `feat/native-ios-app` branch. The repository is private, so teammates must sign in with a GitHub account that has repository access.
+This version is on the `feat/scan-email-links` branch (until it is merged into `main`). The repository is private, so teammates must sign in with a GitHub account that has repository access (the owner adds it under **Settings → Collaborators**).
 
-Requirements: macOS, Xcode 26.2 with an iOS simulator installed, and Python 3.11 or newer (`python3 --version`).
+Requirements: a Mac with Xcode 26.2 and an iOS simulator installed, and Python 3.11 or newer (`python3 --version`). On Windows the iPhone app cannot run (Xcode is macOS only); use the web app instead, see [Getting started](../README.md#getting-started).
 
 ```sh
-git clone --branch feat/native-ios-app https://github.com/SalmonJohn123/subscription-detective.git
+git clone --branch feat/scan-email-links https://github.com/SalmonJohn123/subscription-detective.git
 cd subscription-detective
 zsh ios/run-backend.command
 ```
 
-Keep that terminal running. In Xcode, open `ios/SubscriptionDetective.xcodeproj`, choose the **SubscriptionDetective** scheme and an iPhone simulator, then press **⌘R**. Register a new account in the app. To use the fictional demo instead, run `.venv/bin/python ios/scripts/seed_demo.py` from another terminal in the repository root, then sign in with the credentials below.
+The first start creates `.venv` and installs the dependencies (needs the internet, a minute or two). Keep that terminal running. In Xcode, open `ios/SubscriptionDetective.xcodeproj`, choose the **SubscriptionDetective** scheme and an iPhone simulator, then press **⌘R**. Register a new account in the app. To use the fictional demo instead, run `.venv/bin/python ios/scripts/seed_demo.py` from another terminal in the repository root, then sign in with the credentials below.
 
-You can also select **feat/native-ios-app → Code → Download ZIP** on GitHub and extract it. The same startup steps apply. Each teammate runs their own local backend and database; your existing local accounts and calendar events are not included in the source checkout.
+You can also select **feat/scan-email-links → Code → Download ZIP** on GitHub and extract it. The same startup steps apply. Each teammate runs their own local backend and database; the owner's accounts, calendar events and `instance/` folder are not included in the source checkout.
+
+**Connect Gmail** needs `instance/google_client.json` and your Gmail address listed as a test user in Google Cloud; see [Connect Gmail](#connect-gmail). Without it, everything except the email scan works.
+
+If the project folder is in an iCloud-synced folder (Desktop or Documents with iCloud Drive), macOS may move files to the cloud and the backend then starts very slowly. Keep the checkout somewhere iCloud does not sync, for example `~/Developer`.
 
 ## Open and run
 

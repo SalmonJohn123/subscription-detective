@@ -12,6 +12,33 @@ and per year, which renewals are coming up, and how much you could save.
 It grew out of a CS 5001 terminal project; the original billing, validation
 and category logic now lives in `app/core/` and powers a FastAPI web app.
 
+## Trying it out (teammates)
+
+The latest version, with the iPhone app, is on the `feat/scan-email-links` branch
+until it is merged into `main`. The repository is private: ask the owner to add your
+GitHub account under **Settings → Collaborators** first.
+
+| Your computer | What you can run | How |
+|---|---|---|
+| Mac with Xcode | The iPhone app (in the simulator) **and** the web app | [iOS guide](ios/README.md#download-for-teammates) |
+| Windows (or a Mac without Xcode) | The web app, in your browser | [Getting started](#getting-started) |
+
+Xcode and the iOS simulator only exist for macOS, so the iPhone app cannot run on
+Windows. Everyone runs their own server and database on their own computer: you start
+with an empty account and nobody else sees your data.
+
+```bash
+git clone --branch feat/scan-email-links https://github.com/SalmonJohn123/subscription-detective.git
+```
+
+Or on GitHub choose the branch, then **Code → Download ZIP**.
+
+**Gmail scan (optional).** It needs `instance/google_client.json`, which is never in
+Git. Either set up your own in about 5 minutes ([Setting up Sign in with Google](#setting-up-sign-in-with-google)),
+or ask the owner to add your Gmail address as a test user in Google Cloud and to send
+you the file directly (never commit it or post it anywhere public). Everything else
+works without it.
+
 ## Status
 
 | Phase | What | State |
@@ -152,8 +179,8 @@ in the [Google Cloud console](https://console.cloud.google.com/), and is free.
 4. **Data Access**: add the scope `https://www.googleapis.com/auth/gmail.readonly`.
 5. **Clients → Create client**, type **Web application**, authorized redirect URI
    `http://127.0.0.1:8000/scan/google/callback`. Download the JSON file.
-6. Save it as `instance/google_client.json` (not in Git; never share the secret in it)
-   and restart the server.
+6. Save it as `instance/google_client.json` (not in Git; never commit it or post it
+   publicly: it holds the client secret) and restart the server.
 
 Open the app at `http://127.0.0.1:8000` (not `localhost`), because Google only
 returns to the registered address. In Testing mode Google shows an "unverified app"

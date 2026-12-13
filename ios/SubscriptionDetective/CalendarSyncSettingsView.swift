@@ -36,7 +36,7 @@ struct CalendarSyncSettingsView: View {
                         Text("Keep the next year of renewals in a dedicated Subscription Detective calendar.").font(.subheadline).foregroundStyle(Palette.muted)
                     }
                     VStack(alignment: .leading, spacing: 15) {
-                        Label("Updates when you save a plan or open Detective.", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
+                        Label("Updates when you save a plan or open the app.", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
                         Label("Repeat syncs update events without adding duplicates.", systemImage: "checkmark.circle")
                         Label("Past events and entries you create yourself are kept.", systemImage: "lock.shield")
                     }.font(.subheadline).card()
@@ -64,9 +64,9 @@ struct CalendarSyncSettingsView: View {
                         Task { await store.connectCalendar(reminderDays: reminderDays); busy = false }
                     } label: { HStack { if busy { ProgressView() }; Text(busy ? "Syncing…" : (sync.configuration.enabled ? "Sync now" : "Enable Apple Calendar sync")) } }
                         .buttonStyle(PrimaryButton()).disabled(busy).accessibilityIdentifier("enableCalendarSync")
-                    Text("Apple will ask for full Calendar access so Detective can update existing events. Only the dedicated renewal calendar is read or changed; calendar data is never sent to the server. It uses your default Calendar account, with a local calendar as a fallback.")
+                    Text("Apple will ask for full Calendar access so the app can update existing events. Only the dedicated renewal calendar is read or changed; calendar data is never sent to the server. It uses your default Calendar account, with a local calendar as a fallback.")
                         .font(.caption).foregroundStyle(Palette.muted)
-                    Text("Sync runs while Detective is open. Changes made elsewhere appear the next time you open or refresh the app. Edits to managed events in Apple Calendar may be replaced by Detective.")
+                    Text("Sync runs while the app is open. Changes made elsewhere appear the next time you open or refresh the app. Edits to managed events in Apple Calendar may be replaced by the app.")
                         .font(.caption).foregroundStyle(Palette.muted)
                     if sync.configuration.enabled { Button("Pause automatic updates") { sync.pause() }.disabled(busy).frame(maxWidth: .infinity) }
                     if sync.connected { Button("Remove synced future events", role: .destructive) { confirmRemoval = true }.disabled(busy).frame(maxWidth: .infinity) }
@@ -79,7 +79,7 @@ struct CalendarSyncSettingsView: View {
                     Button("Remove future events", role: .destructive) {
                         do { try sync.removeFutureEvents() } catch { sync.recordError(error) }
                     }
-                } message: { Text("Only Detective's future renewal events for this account are removed. Your past events and other entries remain. Automatic updates will be paused.") }
+                } message: { Text("Only the app's future renewal events for this account are removed. Your past events and other entries remain. Automatic updates will be paused.") }
         }
     }
 }

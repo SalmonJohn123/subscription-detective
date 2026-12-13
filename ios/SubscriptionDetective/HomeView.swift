@@ -8,10 +8,8 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 25) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(Dates.formatter("EEEE, d MMMM").string(from: Date())).font(.system(size: 13)).foregroundStyle(Palette.muted)
-                    Text("A little clarity.\nA lot more freedom.").font(.system(size: 31, weight: .semibold, design: .rounded)).tracking(-1.2)
-                }.padding(.top, 12)
+                Text(Dates.formatter("EEEE, d MMMM").string(from: Date())).font(.system(size: 13)).foregroundStyle(Palette.muted)
+                    .padding(.top, 12)
                 VStack(alignment: .leading, spacing: 22) {
                     HStack { Text("Your monthly spend").font(.system(size: 14)); Spacer(); Text("USD").font(.system(size: 10, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 8).overlay(Capsule().stroke(.white.opacity(0.25))) }.foregroundStyle(.white.opacity(0.75))
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -35,7 +33,7 @@ struct HomeView: View {
                         }.clipShape(RoundedRectangle(cornerRadius: 29))
                     }
                 VStack(spacing: 12) {
-                    SectionTitle(title: "Room to breathe", caption: "YOUR BUDGET")
+                    SectionTitle(title: "Monthly Budget")
                     Button { budget = true } label: {
                         VStack(alignment: .leading, spacing: 16) {
                             HStack {

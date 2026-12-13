@@ -5,7 +5,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         Group {
-            if store.restoring { VStack(spacing: 22) { Image(systemName: "viewfinder.circle").font(.system(size: 64, weight: .thin)); Text("detective.").font(.largeTitle.bold()); ProgressView() }.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground() }
+            if store.restoring { VStack(spacing: 22) { Image(systemName: "viewfinder.circle").font(.system(size: 64, weight: .thin)); Text("subscription.").font(.largeTitle.bold()); ProgressView() }.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground() }
             else if store.user == nil { AuthView() }
             else { MainView() }
         }.onChange(of: scenePhase) { _, phase in
@@ -22,7 +22,7 @@ struct MainView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 HStack {
-                    HStack(spacing: 6) { Image(systemName: "viewfinder").font(.system(size: 21, weight: .semibold)); Text("detective.").font(.system(size: 25, weight: .bold, design: .rounded)).tracking(-1.1) }
+                    HStack(spacing: 6) { Image(systemName: "viewfinder").font(.system(size: 21, weight: .semibold)); Text("subscription.").font(.system(size: 25, weight: .bold, design: .rounded)).tracking(-1.1) }
                     Spacer()
                     Button { notifications = true } label: {
                         Image(systemName: "bell").font(.system(size: 20)).overlay(alignment: .topTrailing) {
@@ -87,7 +87,7 @@ struct AuthView: View {
             // the register hint and an error message need room too
             let room = room(geo.size.height - (register ? 50 : 0) - (error ?? store.error == nil ? 0 : 64))
             VStack(alignment: .leading, spacing: 0) {
-                HStack { Text("detective.").font(.system(size: 28, weight: .bold, design: .rounded)); Spacer(); Image(systemName: "viewfinder").font(.title2) }
+                HStack { Text("subscription.").font(.system(size: 28, weight: .bold, design: .rounded)); Spacer(); Image(systemName: "viewfinder").font(.title2) }
                     .padding(.top, room == .tight ? 4 : 12)
                 Spacer(minLength: 8)
                 if room >= .regular {

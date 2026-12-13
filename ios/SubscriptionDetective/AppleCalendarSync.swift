@@ -39,7 +39,7 @@ final class AppleCalendarSync: ObservableObject {
     func requestPermission() async throws {
         if permissionGranted { return }
         guard try await events.requestFullAccessToEvents() else {
-            throw APIError(status: 0, message: "Calendar access wasn't granted. Allow Full Access for Detective in iPhone Settings to create and update your renewal events.")
+            throw APIError(status: 0, message: "Calendar access wasn't granted. Allow Full Access for Subscription in iPhone Settings to create and update your renewal events.")
         }
         events.reset()
     }
@@ -152,7 +152,7 @@ final class AppleCalendarSync: ObservableObject {
         event.endDate = value.end
         event.isAllDay = true
         event.url = CalendarOwnership.marker(scope: scope, key: value.key)
-        event.notes = "Managed by Subscription Detective. Edit this subscription in Detective; changes here may be replaced during the next sync."
+        event.notes = "Managed by Subscription Detective. Edit this subscription in the app; changes here may be replaced during the next sync."
         event.alarms = value.alarm.map { [EKAlarm(absoluteDate: $0)] } ?? []
         if event.calendar?.supportedEventAvailabilities.contains(.free) == true { event.availability = .free }
     }

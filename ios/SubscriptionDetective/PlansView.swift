@@ -79,7 +79,7 @@ struct SubscriptionDetailView: View {
             .sheet(isPresented: $editing) { SubscriptionEditor(subscription: sub) }
             .confirmationDialog("Remove \(sub.name) from tracking?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Remove plan", role: .destructive) { busy = true; Task { do { try await store.remove(sub); dismiss() } catch { self.error = error.localizedDescription }; busy = false } }
-            } message: { Text("This deletes the record in Detective and removes its future synced renewal events. It does not cancel billing with the provider.") }
+            } message: { Text("This deletes the record in the app and removes its future synced renewal events. It does not cancel billing with the provider.") }
             .alert(destination?.official == true ? "Open provider website?" : "Find cancellation instructions?", isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
                 Button("Open website") { if let url = destination?.url, ["https", "http"].contains(url.scheme ?? "") { openURL(url) }; destination = nil }
                 Button("Cancel", role: .cancel) { destination = nil }

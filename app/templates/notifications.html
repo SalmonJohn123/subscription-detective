@@ -11,6 +11,7 @@
   Reminders before your payments{% if user.remind_email and user.email %}, also emailed to {{ user.email }}{% endif %}.
   {{ user.remind_days }} day{{ '' if user.remind_days == 1 else 's' }} before each payment{% if user.remind_big %},
   plus a 30-day heads-up for yearly and quarterly renewals{% endif %}.
+  Free trials: at least 3 days before they turn into a paid plan.
 </p>
 
 {% if not items %}
@@ -27,11 +28,13 @@
       <div>
         {% if item.new %}<span class="status status-new">New</span>{% endif %}
         {% if n.kind == 'big' %}<span class="tag">Heads-up</span>{% endif %}
+        {% if n.kind == 'trial' %}<span class="tag tag-trial">Free trial</span>{% endif %}
         <strong>{{ n.subscription.name }}</strong>
-        {% if item.days_left >= 0 %}renews {{ item.when }}{% else %}renewed{% endif %}
+        {% if n.kind == 'trial' %}{% if item.days_left >= 0 %}trial ends {{ item.when }}{% else %}trial ended{% endif %}
+        {% elif item.days_left >= 0 %}renews {{ item.when }}{% else %}renewed{% endif %}
       </div>
       <div class="small muted">
-        {{ n.amount | money }} on {{ n.due_date | nice_date }}
+        {% if n.kind == 'trial' %}First charge {% endif %}{{ n.amount | money }} on {{ n.due_date | nice_date }}
         {% if n.kind == 'big' %}· {{ n.subscription.billing_cycle }} renewal{% endif %}
         {% if n.emailed_at %}· emailed{% endif %}
       </div>

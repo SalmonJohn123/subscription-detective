@@ -88,3 +88,21 @@ def post_form(client, url: str, data: dict, page: str | None = None):
     """Submit an HTML form like a browser: load the page first to get its CSRF token."""
     token = csrf_from(client.get(page or url).text)
     return client.post(url, data={**data, "csrf_token": token}, follow_redirects=False)
+
+
+def scan_emails(client, monkeypatch, *raws, days="30"):
+    """Scan these raw emails as if they came from Gmail (Sign in with Google) and return the results page."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.core.email_scan import parse_message
+    from app.services import gmail_api
+    from app.services.scan_jobs import ScanJobs
+
+    callback = "http://testserver/scan/google/callback"
+    monkeypatch.setattr(gmail_api, "load_client", lambda path: gmail_api.GoogleClient("id", "secret", (callback,)))
+    monkeypatch.setattr(gmail_api, "scan_gmail", lambda *args, **kwargs: ([parse_message(raw) for raw in raws], None))
+    client.app.state.scan_jobs = ScanJobs(runner=lambda work: work())   # run the scan straight away
+    token = csrf_from(client.get("/scan").text)
+    start = client.post("/scan/google/start", data={"csrf_token": token, "days": days}, follow_redirects=False)
+    state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+    return client.get(f"/scan/google/callback?code=test-code&state={state}")

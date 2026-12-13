@@ -47,10 +47,16 @@
       {{ field_error('category') }}
     </label>
 
-    <label>Next payment
+    <label class="checkbox">
+      <input type="checkbox" name="trial" value="1" id="sub-trial" {% if values.trial in ('1', 'on', 'true') %}checked{% endif %}>
+      This is a free trial
+    </label>
+
+    <label><span>Next payment <span class="muted trial-only">(the day the trial ends and you are first charged)</span></span>
       <input name="next_payment" type="date" value="{{ values.next_payment }}" required
              class="{{ 'invalid' if errors.get('next_payment') }}">
       {{ field_error('next_payment') }}
+      <small class="muted trial-only">We remind you a few days before, so you can cancel in time if you don't want to pay.</small>
     </label>
 
     <label><span>Notes <span class="muted">(optional)</span></span>

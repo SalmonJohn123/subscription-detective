@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Scanning… · Subscription Detective{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="2">{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <h1>Scanning your Gmail…</h1>
+</div>
+<section class="card scan-progress" aria-live="polite">
+  <p><strong>{{ job.stats.stage or "Starting" }}</strong>
+    {% if job.stats.total %}{{ job.stats.done }} of {{ job.stats.total }}{% endif %}</p>
+  {% if job.stats.total %}
+  <progress value="{{ job.stats.done }}" max="{{ job.stats.total }}"></progress>
+  {% else %}
+  <progress></progress>
+  {% endif %}
+  <p class="muted small">
+    Reading the last year of your email (about 7 minutes). Running for {{ job.seconds // 60 }} min
+    {{ job.seconds % 60 }} s.
+    Gmail limits how fast an app may read email, so most of the time is spent waiting.
+    This page updates by itself and shows the results when the scan is done.
+  </p>
+</section>
+{% endblock %}

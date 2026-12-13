@@ -132,13 +132,3 @@
     });
   });
 })();
-
-// Scan page: point the "Create one" link at the chosen provider's app-password page
-(function () {
-  const select = document.getElementById("scan-provider");
-  const link = document.getElementById("app-password-help");
-  if (!select || !link) return;
-  select.addEventListener("change", () => {
-    link.href = select.selectedOptions[0].dataset.help;
-  });
-})();

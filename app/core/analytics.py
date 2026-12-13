@@ -137,13 +137,14 @@ def budget_status(subs, budget: Decimal | None) -> BudgetStatus | None:
 # ============================================================
 SOON_DAYS = 3            # any payment this close gets a reminder
 BIG_RENEWAL_DAYS = 30    # yearly / quarterly payments get a heads-up this early
+TRIAL_DAYS = 3           # a free trial that turns into a paid plan: reminded at least this early
 
 
 @dataclass
 class Reminder:
     payment: Payment
     days_left: int        # 0 = today, 1 = tomorrow, ...
-    kind: str             # "soon" or "big" (a yearly / quarterly renewal coming up)
+    kind: str             # "soon", "big" (a yearly / quarterly renewal coming up) or "trial" (a free trial ends)
 
     @property
     def when(self) -> str:
@@ -158,11 +159,15 @@ def renewal_reminders(subs, today: date, soon_days: int = SOON_DAYS,
                       big_days: int = BIG_RENEWAL_DAYS) -> list[Reminder]:
     """Payments worth reminding about, soonest first:
     everything due within `soon_days`, plus yearly and quarterly renewals within
-    `big_days` (the large, easy-to-forget charges)."""
+    `big_days` (the large, easy-to-forget charges). The first charge after a free
+    trial is a "trial" reminder, at least TRIAL_DAYS early, so there is time to cancel."""
+    trial_window = max(soon_days, TRIAL_DAYS)
     reminders = []
-    for payment in upcoming_payments(subs, today, max(soon_days, big_days)):
+    for payment in upcoming_payments(subs, today, max(soon_days, big_days, trial_window)):
         days_left = (payment.date - today).days
-        if days_left <= soon_days:
+        if getattr(payment.subscription, "trial_ends", None) == payment.date and days_left <= trial_window:
+            reminders.append(Reminder(payment, days_left, "trial"))
+        elif days_left <= soon_days:
             reminders.append(Reminder(payment, days_left, "soon"))
         elif payment.subscription.billing_cycle in ("yearly", "quarterly"):
             reminders.append(Reminder(payment, days_left, "big"))

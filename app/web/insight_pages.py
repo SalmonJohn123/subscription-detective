@@ -19,7 +19,8 @@ from app.db import get_db
 from app.deps import get_today, require_web_user
 from app.models import User
 from app.security import read_form
-from app.services import notifications
+from app.core.email_scan import NOT_SUBSCRIPTION_DOMAINS
+from app.services import notifications, skipped_senders
 from app.services.mailer import MailError
 from app.services.subscriptions import list_subscriptions
 from app.services.users import set_budget
@@ -73,6 +74,7 @@ def _settings_page(request, db, user, *, budget_value=None, budget_error=None, r
         "status": analytics.budget_status(list_subscriptions(db, user), budget),
         "reminder": reminder_form, "reminder_errors": reminder_errors or {},
         "day_choices": notifications.DAY_CHOICES, "mail_mode": request.app.state.mailer.description,
+        "skipped_yours": skipped_senders.list_yours(db, user), "skipped_built_in": sorted(NOT_SUBSCRIPTION_DOMAINS),
     }, user=user, status_code=status_code)
 
 
@@ -106,6 +108,35 @@ async def save_reminders(request: Request, user: User = Depends(require_web_user
     notifications.refresh(db, user, today)
     flash(request, "Reminder settings saved." + (f" Reminder emails go to {user.email}." if user.remind_email else ""))
     return RedirectResponse("/settings#reminders", status_code=303)
+
+
+@router.post("/settings/skipped-senders")
+async def add_skipped_sender(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+    form = await read_form(request)
+    value = form.get("domain", "")
+    domain = skipped_senders.clean_domain(value)
+    if domain is None:
+        flash(request, "Enter a sender's domain, e.g. lenscrafters.com, or their email address.", kind="error")
+        return RedirectResponse("/settings#skipped-senders", status_code=303)
+    if domain in NOT_SUBSCRIPTION_DOMAINS:
+        flash(request, f"{domain} is always skipped.")
+        return RedirectResponse("/settings#skipped-senders", status_code=303)
+    try:
+        added = skipped_senders.add(db, user, [value])
+    except ValueError as error:
+        flash(request, str(error), kind="error")
+    else:
+        flash(request, f"Email scans will skip {added[0]}." if added else "That sender is already skipped.")
+    return RedirectResponse("/settings#skipped-senders", status_code=303)
+
+
+@router.post("/settings/skipped-senders/remove")
+async def remove_skipped_sender(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db)):
+    form = await read_form(request)
+    domain = form.get("domain", "")
+    if skipped_senders.remove(db, user, domain):
+        flash(request, f"Email scans will look at {domain} again.")
+    return RedirectResponse("/settings#skipped-senders", status_code=303)
 
 
 @router.post("/settings/reminders/test")

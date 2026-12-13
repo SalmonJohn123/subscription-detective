@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Scan results · Subscription Detective{% endblock %}
 
-{% set kind_labels = {"receipt": "Receipt", "upcoming": "Renewal notice", "trial": "Free trial",
+{% set kind_labels = {"receipt": "Receipt", "upcoming": "Renewal notice", "trial": "Free trial", "started": "New subscription",
                       "price_change": "Price change", "cancelled": "Cancelled"} %}
 {% set status_labels = {"new": "New", "tracked": "In your list", "cancelled": "Cancelled"} %}
 
@@ -15,6 +15,32 @@
   since {{ result.since | nice_date }}.
   {% if result.suggestions %}Tick the ones to add and correct anything that looks wrong.{% endif %}
 </p>
+<ol class="funnel" aria-label="What the scan did, step by step">
+  {% if result.search %}
+  <li><strong>{{ result.search.listed }}</strong> found by Gmail search{% if result.search.more_available %} *{% endif %}</li>
+  {% endif %}
+  <li><strong>{{ result.emails_checked }}</strong> email{{ '' if result.emails_checked == 1 else 's' }} read</li>
+  <li><strong>{{ result.recognized }}</strong> recognized by the rules</li>
+  {% if result.ai and result.ai.checked %}<li><strong>{{ result.ai_removed }}</strong> removed by the AI check</li>{% endif %}
+  <li><strong>{{ result.suggestions | length }}</strong> subscription{{ '' if result.suggestions | length == 1 else 's' }}</li>
+</ol>
+{% if result.search and result.search.more_available %}
+<p class="muted small funnel-note">* Gmail found more matching emails than one scan can read (Gmail limits how much
+  an app may read per minute). Every known subscription service still got its own search; for a closer look at
+  other emails, scan a shorter period.</p>
+{% endif %}
+{% if result.search %}
+<details class="small search-details">
+  <summary>Gmail search details</summary>
+  <p class="muted">{{ result.search.searches }} searches. Known services whose own searches found email
+    (each one is then read, unless it repeats an email already read):</p>
+  {% if result.search.by_service %}
+  <p>{% for name, count in result.search.by_service | dictsort %}<span class="tag">{{ name }} {{ count }}</span> {% endfor %}</p>
+  {% else %}
+  <p>None of the known services sent matching email in this period.</p>
+  {% endif %}
+</details>
+{% endif %}
 {% if result.ai %}
 {% if result.ai.skipped %}<p class="notice ai-note">{{ result.ai.skipped }}</p>{% endif %}
 {% if result.ai.checked %}
@@ -30,7 +56,7 @@
 {% if not result.suggestions %}
 <section class="card empty">
   <p>No subscription emails found in this period.</p>
-  <p class="muted small">Try looking further back, or upload receipts as files.</p>
+  <p class="muted small">Try looking further back.</p>
 </section>
 {% else %}
 <form method="post" action="/scan/add">
@@ -64,6 +90,7 @@
             <input name="name_{{ i }}" value="{{ c.name }}" maxlength="60" aria-label="Name">
             <input type="hidden" name="category_{{ i }}" value="{{ s.category }}">
             <input type="hidden" name="notes_{{ i }}" value="Found by email scan">
+            {% if c.kind == 'trial' %}<input type="hidden" name="trial_{{ i }}" value="1">{% endif %}
             {% else %}<strong>{{ c.name }}</strong>{% endif %}
             <div class="small">
               <span class="status status-{{ s.status }}">{{ status_labels[s.status] }}</span>
@@ -131,6 +158,49 @@
     </li>
     {% endfor %}
   </ul>
+</details>
+{% endif %}
+
+{% if result.emails %}
+{% set outcome_labels = {"suggested": "Suggested", "ai_removed": "Removed by AI check",
+                         "not_recognized": "Not recognized", "skipped_sender": "Skipped sender"} %}
+<details class="card all-emails" id="all-emails">
+  <summary>All {{ result.emails | length }} email{{ '' if result.emails | length == 1 else 's' }} checked</summary>
+  <p class="muted small">Every email this scan read, newest first, and what happened to it. "Not recognized" means
+    the rules found no receipt, renewal, trial, price change or cancellation in it. Shown only on this page;
+    nothing is saved.</p>
+  <p class="muted small">A sender that never sends subscriptions (a bank, a ticket seller, an eye doctor)?
+    Tick it and future scans will skip it, so it no longer takes up room. You can undo this in
+    <a href="/settings#skipped-senders">Settings</a>.</p>
+  <form method="post" action="/scan/skip-senders">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th><span class="sr-only">Skip sender</span></th><th>Date</th><th>From</th><th>Subject</th><th>Result</th></tr></thead>
+      <tbody>
+        {% for o in result.emails %}
+        <tr>
+          <td>
+            {% if o.result in ("not_recognized", "ai_removed") %}
+            <input type="checkbox" name="domain" value="{{ o.domain }}" aria-label="Skip {{ o.domain }} in future scans">
+            {% endif %}
+          </td>
+          <td class="small nowrap">{{ o.message.date | nice_date }}</td>
+          <td class="small">{{ o.message.sender_name or o.message.sender_email }}<div class="muted">{{ o.domain }}</div></td>
+          <td class="small">{{ o.message.subject }}</td>
+          <td class="small">
+            <span class="outcome outcome-{{ o.result }}">{{ outcome_labels[o.result] }}</span>
+            {% if o.detail %}<div class="muted">{{ o.detail }}</div>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="form-actions spaced">
+    <button type="submit" class="button secondary">Skip ticked senders in future scans</button>
+  </div>
+  </form>
 </details>
 {% endif %}
 {% endblock %}

@@ -1,28 +1,34 @@
 """Sign in with Google + Gmail API scan, against a fake Google (no network)."""
 
 import base64
+import functools
 import io
 import json
+import re
 import urllib.error
-from datetime import date
+from datetime import date, timedelta
 from email import message_from_bytes, policy
+from email.utils import parseaddr, parsedate_to_datetime
 from urllib.parse import parse_qs, urlsplit
 
 import emails as E
 import pytest
 from conftest import csrf_from
+from emails import make_email
 
+from app.core.email_scan import registered_domain
 from app.models import Subscription
-from app.core.email_scan import SENDER_DOMAINS, registered_domain
 from app.services import gmail_api
 from app.services.gmail_api import GmailError, load_client
-from app.services.mailbox import ScanThrottle
+from app.services.throttle import ScanThrottle
+from app.services.scan_jobs import ScanJobs
 
 CALLBACK = "http://testserver/scan/google/callback"
 CLIENT_SECRET = "test-client-secret-xyz"
 TOKEN = "ya29.test-access-token"
 INBOX = [E.NETFLIX_RECEIPT, E.SPOTIFY_RECEIPT, E.TRIAL, E.PROMOTION, E.SHIPPING, E.CANCELLED,
          b"From: friend@example.com\r\nSubject: Lunch?\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\n\r\nSee you"]
+PROMOTIONS_TAB = [E.PROMOTION]          # where Gmail's own sorting puts the ad
 
 
 def http_error(url, code, message=""):
@@ -35,6 +41,8 @@ class FakeGoogle:
 
     def __init__(self):
         self.calls = []
+        self.inbox = list(INBOX)
+        self.promotions = list(PROMOTIONS_TAB)
         self.scope = gmail_api.SCOPE
         self.gmail_status = 200
         self.fail_next = []          # (status, message) errors to give once each, then answer normally
@@ -55,22 +63,59 @@ class FakeGoogle:
         if self.gmail_status != 200:
             raise http_error(url, self.gmail_status, "Gmail API has not been used in project 123 before or it is disabled.")
         if parts.path.endswith("/messages"):
-            # Gmail runs the search: whole subject words, or a known sender
-            assert "subject:(" in query["q"][0] and "from:(" in query["q"][0]
-            found = []
-            for i, raw in enumerate(INBOX):
-                message = message_from_bytes(raw, policy=policy.default)
-                words = set(str(message["Subject"] or "").lower().split())
-                if words & set(gmail_api.SUBJECT_WORDS) or registered_domain(str(message["From"])) in SENDER_DOMAINS:
-                    found.append({"id": f"m{i}"})
-            return {"messages": found[::-1]}                    # newest first, like Gmail
-        raw = INBOX[int(parts.path.rsplit("/m", 1)[1])]
+            return self.search(query)
+        raw = self.inbox[int(parts.path.rsplit("/m", 1)[1])]
         if query["format"] == ["metadata"]:
             message = message_from_bytes(raw, policy=policy.default)
             headers = [{"name": name, "value": str(message[name])} for name in ("From", "Subject") if message[name]]
             return {"payload": {"headers": headers}}
         assert query["format"] == ["raw"]
         return {"raw": base64.urlsafe_b64encode(raw).decode().rstrip("=")}
+
+    def search(self, query):
+        """Gmail runs the search: whole words (in the subject, or anywhere when the query has no
+        "subject:"), dates, senders, in or outside Promotions."""
+        q = query["q"][0]
+        in_subject = "subject:(" in q
+        any_words = not in_subject and "(subscription OR " not in q      # a service's "newest emails" search
+        after = int(re.search(r"after:(\d+)", q).group(1))
+        before = re.search(r"before:(\d+)", q)
+        senders = re.search(r"(?<!-)from:\(([^)]*)\)", q)
+        excluded = re.search(r"-from:\(([^)]*)\)", q)
+        promotions_tab = "-category:promotions" not in q
+        found = []
+        for i, raw in enumerate(self.inbox):
+            sent, subject, text, domain = self._facts(raw)
+            where, wanted = (subject, gmail_api.SUBJECT_WORDS) if in_subject else (text, gmail_api.SERVICE_WORDS)
+            if ((any_words or any(self._has(where, word) for word in wanted)) and (raw in self.promotions) == promotions_tab
+                    and sent >= after and (not before or sent < int(before.group(1)))
+                    and (not senders or domain in senders.group(1).split(" OR "))
+                    and (not excluded or domain not in excluded.group(1).split(" OR "))):
+                found.append((sent, f"m{i}"))
+        found = [{"id": message_id} for _, message_id in sorted(found, reverse=True)]   # newest first
+        start = int(query.get("pageToken", ["0"])[0])
+        size = int(query["maxResults"][0])
+        reply = {"messages": found[start:start + size]}
+        if start + size < len(found):
+            reply["nextPageToken"] = str(start + size)
+        return reply
+
+    @staticmethod
+    @functools.cache
+    def _facts(raw):
+        message = message_from_bytes(raw, policy=policy.default)
+        body = message.get_body(("plain", "html"))
+        subject = str(message["Subject"] or "").lower()
+        return (parsedate_to_datetime(str(message["Date"])).timestamp(), subject,
+                f"{subject} {body.get_content() if body else ''}".lower(),
+                registered_domain(parseaddr(str(message["From"]))[1]))
+
+    @staticmethod
+    def _has(text, word):
+        """Whole English words; Chinese words anywhere (Chinese has no spaces between words)."""
+        if word.isascii():
+            return re.search(rf"\b{re.escape(word)}\b", text) is not None
+        return word in text
 
     def urls(self, kind):
         return [c[1] for c in self.calls if kind in c[1]]
@@ -95,17 +140,19 @@ def write_client(path, redirect=CALLBACK):
 @pytest.fixture
 def google_ready(app, tmp_path):
     app.state.settings.google_client_file = write_client(tmp_path / "google_client.json")
+    app.state.scan_jobs = ScanJobs(runner=lambda work: work())    # run the scan straight away, not in a thread
     app.state.today = lambda: date(2026, 12, 6)
 
 
-def start(client, days="30"):
+def start(client, days="30", detail="standard"):
     token = csrf_from(client.get("/scan").text)
-    return client.post("/scan/google/start", data={"csrf_token": token, "days": days}, follow_redirects=False)
+    return client.post("/scan/google/start", data={"csrf_token": token, "days": days, "detail": detail},
+                       follow_redirects=False)
 
 
-def sign_in(client):
+def sign_in(client, detail="standard"):
     """Press "Sign in with Google" and return the state Google would send back."""
-    response = start(client)
+    response = start(client, detail=detail)
     assert response.status_code == 303
     return parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
 
@@ -136,9 +183,11 @@ def test_authorization_url_asks_only_for_read_only_gmail(tmp_path):
 
 # ---------- Scan page ----------
 def test_google_button_only_when_set_up(alice, app, tmp_path):
-    assert "Sign in with Google" not in alice.get("/scan").text
+    page = alice.get("/scan").text
+    assert 'action="/scan/google/start"' not in page and "not set up yet" in page
     app.state.settings.google_client_file = write_client(tmp_path / "c.json")
-    assert "Sign in with Google" in alice.get("/scan").text
+    page = alice.get("/scan").text
+    assert 'action="/scan/google/start"' in page and "not set up yet" not in page
 
 
 def test_start_without_setup_explains(alice):
@@ -161,6 +210,8 @@ def test_sign_in_scan_and_revoke(alice, google, google_ready, db_session):
     page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
     assert page.status_code == 200
     assert "Gmail (signed in with Google)" in page.text
+    assert "<strong>5</strong> found by Gmail search" in page.text and "recognized by the rules" in page.text
+    assert "Gmail search details" in page.text and '<span class="tag">Netflix 1</span>' in page.text
     for name in ("Netflix", "Spotify", "Duolingo", "Hulu"):
         assert name in page.text
     assert TOKEN not in page.text and CLIENT_SECRET not in page.text
@@ -261,7 +312,121 @@ def test_rate_limit_that_does_not_go_away(alice, google, google_ready):
 def test_search_query():
     q = gmail_api.search_query(date(2026, 11, 6))
     assert q.startswith("after:1793923200 ")               # midnight UTC on Nov 6, 2026
-    assert "-in:sent" in q and "subject:(subscription OR " in q and "netflix.com" in q
+    assert "-in:sent" in q and "subject:(subscription OR " in q
+    assert "-category:promotions" in q and "from:" not in q and "before:" not in q
+    assert "category:promotions" in gmail_api.search_query(date(2026, 11, 6), promotions=True).split()
+    q = gmail_api.search_query(date(2026, 11, 6), until=date(2026, 11, 7), senders=("hulu.com", "hulumail.com"))
+    # a known sender AND a billing word anywhere in the email (not only the subject)
+    assert "before:1794009600" in q and "from:(hulu.com OR hulumail.com) (subscription OR " in q
+    assert "subject:" not in q
+
+
+def test_time_windows():
+    today = date(2026, 12, 6)
+    windows = gmail_api.time_windows(today - timedelta(days=365), today)
+    assert len(windows) == 13 and windows[0] == (date(2026, 11, 7), None)        # newest first, open-ended
+    assert windows[-1][0] == today - timedelta(days=365)
+    assert all(newer[0] == older[1] for newer, older in zip(windows, windows[1:]))   # no gaps
+    assert gmail_api.time_windows(today - timedelta(days=7), today) == [(today - timedelta(days=7), None)]
+
+
+def test_every_known_service_gets_its_own_search(google):
+    gmail_api.fetch_recent(TOKEN, date(2026, 11, 6), date(2026, 12, 6))
+    searches = [parse_qs(urlsplit(u).query) for u in google.urls("/messages?")]
+    by_sender = {}
+    for search in searches:
+        q = search["q"][0]
+        if " from:(" in q:
+            kind = ("promotions" if " category:promotions" in q else
+                    "words" if "(subscription OR " in q else "newest")
+            by_sender[(q.split(" from:(")[1].split(")")[0], kind)] = int(search["maxResults"][0])
+    assert by_sender[("hulu.com OR hulumail.com", "words")] == gmail_api.PER_SERVICE
+    assert by_sender[("hulu.com OR hulumail.com", "promotions")] == gmail_api.PER_SERVICE_PROMOTIONS
+    assert by_sender[("hulu.com OR hulumail.com", "newest")] == gmail_api.PER_SERVICE_LATEST
+    assert ("netflix.com", "words") in by_sender and ("amazon.com", "promotions") in by_sender
+    assert len(by_sender) == 3 * len(gmail_api.service_domains())
+
+
+def test_orders_do_not_crowd_out_a_membership_email(google):
+    """Amazon sends many orders; they say "payment" and "cancel" but never "membership"."""
+    today = date(2026, 12, 6)
+    orders = [make_email("Amazon.com <auto-confirm@amazon.com>", f"Your Amazon.com order #{100 + i}",
+                         (today - timedelta(days=i)).isoformat(),
+                         text="Thanks for your order. Payment method: Visa. Price: $20.00. Cancel items.")
+              for i in range(10)]
+    prime = make_email("Amazon Prime <prime@amazon.com>", "Welcome to Prime for Young Adult!", "2026-10-22",
+                       text="Plan type: 6-month Free Trial. Renewal date: April 22, 2027. After your trial, "
+                            "your membership renews at $7.49 plus tax per month.")
+    google.inbox = orders + [prime]
+    subjects = [m.subject for m in gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today)]
+    assert "Welcome to Prime for Young Adult!" in subjects
+
+
+def test_traditional_chinese_netflix_email_is_found(google):
+    today = date(2026, 12, 6)
+    renewal = make_email("Netflix <info@account.netflix.com>", "您的高級方案即將延續", "2026-09-28",
+                         text="來信提醒您，高級方案將自動延續，您無需採取任何動作。您的方案：高級，每月 USD26.99")
+    google.inbox = [renewal]
+    messages = gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today)
+    assert [m.subject for m in messages] == ["您的高級方案即將延續"]
+
+
+def test_newest_emails_of_a_service_are_read_whatever_their_words(google):
+    """An email in a language the search words don't cover still gets read (the rules or AI decide)."""
+    today = date(2026, 12, 6)
+    spanish = make_email("Netflix <info@account.netflix.com>", "Tu plan Premium se renovará pronto", "2026-09-28",
+                         text="Tu suscripción se renovará automáticamente. Premium: USD 26,99 al mes.")
+    google.inbox = [spanish]
+    stats = gmail_api.SearchStats()
+    messages = gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today, stats)
+    assert [m.subject for m in messages] == ["Tu plan Premium se renovará pronto"]
+    assert stats.by_service == {"Netflix": 1}                          # shown on the results page
+
+
+def test_known_service_in_the_promotions_tab_is_found(google):
+    """Gmail files some membership and trial emails under Promotions."""
+    today = date(2026, 12, 6)
+    trial = make_email("Amazon.com <prime@amazon.com>", "Your Prime free trial", "2026-05-02",
+                       text="Your free trial of Amazon Prime ends on June 1. Membership: $14.99 a month.")
+    google.inbox, google.promotions = [trial], [trial]
+    subjects = [m.subject for m in gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today)]
+    assert subjects == ["Your Prime free trial"]
+
+
+def test_known_service_found_by_words_in_the_text(google):
+    """Gmail's own search box finds "membership" in the text; the subject has no billing word."""
+    today = date(2026, 12, 6)
+    account = make_email("Netflix <info@account.netflix.com>", "Your Netflix account", "2026-06-15",
+                         text="Your membership renews on July 15. Plan: Standard, $15.49 a month.")
+    newsletter = make_email("News <hello@news.example>", "This week in tech", "2026-06-15",
+                            text="Manage your subscription or unsubscribe.")
+    google.inbox = [account, newsletter]
+    subjects = [m.subject for m in gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today)]
+    assert subjects == ["Your Netflix account"]          # the newsletter's footer is not enough
+
+
+def test_promotions_tab_is_searched_last(google):
+    messages = gmail_api.fetch_recent(TOKEN, date(2026, 11, 6))
+    searches = [parse_qs(urlsplit(u).query)["q"][0] for u in google.urls("/messages?")]
+    general = [q for q in searches if " from:(" not in q]                # not a known service's own search
+    assert "-category:promotions" in searches[0] and " category:promotions" in general[-1]
+    assert all("-category:promotions" in q for q in general[:-1])
+    assert messages[-1].subject == "Get 3 months of Premium for $0.99"
+
+
+def test_a_busy_sender_cannot_crowd_out_an_old_receipt(google):
+    """400 recent food-order receipts and one Netflix receipt from ten months ago."""
+    today = date(2026, 12, 6)
+    google.inbox = [make_email("Uber Eats <noreply@uber.com>", f"Your receipt from Restaurant {i}",
+                               (today - timedelta(days=i % 60)).isoformat(), text="Total $20.00")
+                    for i in range(400)]
+    google.inbox.append(make_email("Netflix <info@account.netflix.com>", "Your Netflix payment receipt",
+                                   (today - timedelta(days=300)).isoformat(), text="Total charged $15.49"))
+    stats = gmail_api.SearchStats()
+    messages = gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today, stats)
+    assert "Your Netflix payment receipt" in [m.subject for m in messages]
+    assert stats.more_available                            # the page will say some emails were not read
+    assert stats.headers_read <= gmail_api.MAX_LISTED and stats.downloaded <= gmail_api.MAX_FULL_EMAILS
 
 
 def test_pacer_spends_the_quota_evenly(monkeypatch):
@@ -276,12 +441,16 @@ def test_pacer_spends_the_quota_evenly(monkeypatch):
 
 def test_a_scan_stays_under_the_per_minute_limit():
     # the most a scan can spend: every list page, every sender/subject check, every whole email
-    pages = -(-gmail_api.MAX_LISTED // 100)
+    today = date(2026, 12, 6)
+    windows = gmail_api.time_windows(today - timedelta(days=365), today)
+    per_window = gmail_api.GENERAL_BUDGET // len(windows)
+    pages = (3 * len(gmail_api.service_domains()) + len(windows) * -(-per_window // 100)
+             + -(-gmail_api.PROMOTIONS_LIMIT // 100))
     worst = (pages * gmail_api.COST_LIST + gmail_api.MAX_LISTED * gmail_api.COST_HEADERS
              + gmail_api.MAX_FULL_EMAILS * gmail_api.COST_FULL)
     minutes = worst / gmail_api.UNITS_PER_MINUTE
     assert gmail_api.UNITS_PER_MINUTE < 6000               # Google's limit per user per minute
-    assert minutes < 1.6                                   # even the worst case takes under ~1.5 minutes
+    assert minutes < 2.5                                   # even the worst case takes under 2.5 minutes
 
 
 def test_pick_emails_keeps_one_of_each_kind():
@@ -290,8 +459,19 @@ def test_pick_emails_keeps_one_of_each_kind():
              ("c", "Netflix <info@account.netflix.com>", "Your plan is changing"),
              ("d", "service@paypal.com", "Receipt for your payment to Acme"),
              ("e", "service@paypal.com", "Receipt for your payment to Globex")]
-    assert gmail_api.pick_emails(heads) == ["a", "c", "d", "e"]
-    assert gmail_api.pick_emails(heads, limit=2) == ["a", "c"]
+    # Netflix's first email, each PayPal receipt (PayPal pays many companies), then Netflix's second
+    assert gmail_api.pick_emails(heads) == ["a", "d", "e", "c"]
+    assert gmail_api.pick_emails(heads, limit=2) == ["a", "d"]
+
+
+def test_pick_emails_lets_senders_take_turns():
+    # Every food order has a different subject; they must not crowd out everything else
+    heads = [(f"u{i}", "Uber Receipts <noreply@uber.com>", f"Your receipt from restaurant {chr(65 + i)}")
+             for i in range(6)]
+    heads += [("n", "Netflix <info@account.netflix.com>", "Your Netflix payment receipt")]
+    heads += [(f"p{i}", "service@paypal.com", f"Receipt for your payment to Shop {chr(65 + i)}") for i in range(5)]
+    assert gmail_api.pick_emails(heads, limit=8) == ["u0", "n", "p0", "p1", "p2", "p3", "p4", "u1"]
+    assert len(gmail_api.pick_emails(heads)) == 12          # room for all: nothing is dropped
 
 
 def test_many_matches_check_sender_and_subject_first(google, monkeypatch):
@@ -299,3 +479,81 @@ def test_many_matches_check_sender_and_subject_first(google, monkeypatch):
     messages = gmail_api.fetch_recent(TOKEN, date(2026, 11, 6))
     assert len(google.urls("format=metadata")) == 5        # 5 matches > 3, so headers first
     assert len(google.urls("format=raw")) == 3 == len(messages)
+
+
+
+# ---------- Background scans ----------
+class LaterRunner:
+    """Holds the scan back until the test says go, like a scan still running in its thread."""
+    def __init__(self):
+        self.waiting = []
+
+    def __call__(self, work):
+        self.waiting.append(work)
+
+    def go(self):
+        while self.waiting:
+            self.waiting.pop(0)()
+
+
+def test_progress_page_while_scanning_then_results(alice, app, google, google_ready):
+    later = LaterRunner()
+    app.state.scan_jobs = ScanJobs(runner=later)
+    state = sign_in(alice)
+    page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
+    assert page.url.path == "/scan/progress" and "Scanning your Gmail" in page.text
+    assert '<meta http-equiv="refresh" content="2">' in page.text            # updates by itself
+    # pressing the button again while it runs goes back to the progress page
+    assert start(alice).headers["location"] == "/scan/progress"
+    later.go()
+    page = alice.get("/scan/progress")
+    assert "What we found" in page.text and "Netflix" in page.text
+    # the results are shown once, then the job is gone
+    assert alice.get("/scan/progress", follow_redirects=False).headers["location"] == "/scan"
+
+
+def test_progress_without_a_scan(alice):
+    page = alice.get("/scan/progress")
+    assert page.url.path == "/scan" and "No scan is running" in page.text
+
+
+def test_thorough_scan_reads_more(alice, google, google_ready):
+    state = sign_in(alice, detail="thorough")
+    assert alice.get(f"/scan/google/callback?code=good-code&state={state}").status_code == 200
+    sizes = {int(parse_qs(urlsplit(u).query)["maxResults"][0]) for u in google.urls("/messages?")
+             if " from:(netflix.com)" in parse_qs(urlsplit(u).query)["q"][0]}
+    assert sizes == {gmail_api.THOROUGH.per_service, gmail_api.THOROUGH.per_service_promotions,
+                     gmail_api.THOROUGH.per_service_latest}
+
+
+def test_scan_always_reads_a_year_thoroughly(alice, google, google_ready):
+    page = alice.get("/scan").text
+    assert 'name="days"' not in page and 'name="detail"' not in page       # nothing to choose
+    assert "Reads the last year of your email" in page
+    state = sign_in(alice)
+    assert "since Dec 6, 2025" in alice.get(f"/scan/google/callback?code=good-code&state={state}").text
+
+
+def test_unexpected_failure_is_reported(alice, google, google_ready, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+    monkeypatch.setattr("app.web.scan_pages.review", broken)
+    state = sign_in(alice)
+    page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
+    assert page.status_code == 500 and "The scan stopped unexpectedly" in page.text
+    assert google.calls[-1][1] == gmail_api.REVOKE_URL                    # the token was still withdrawn
+
+
+def test_finished_jobs_are_forgotten(monkeypatch):
+    from app.services import scan_jobs
+    jobs = ScanJobs(runner=lambda work: work())
+    job = jobs.start(1, scan_jobs.ScanJob(days=30, detail="standard"), lambda job: None)
+    assert jobs.get(1) is job and job.finished
+    monkeypatch.setattr(scan_jobs, "KEEP_MINUTES", -1)
+    assert jobs.get(1) is None
+
+
+def test_thorough_scan_stays_under_the_per_minute_limit():
+    t = gmail_api.THOROUGH
+    worst_units = 700 + t.max_listed * gmail_api.COST_HEADERS + t.max_full * gmail_api.COST_FULL
+    assert worst_units / gmail_api.UNITS_PER_MINUTE < 7.5                  # "about 7 minutes"

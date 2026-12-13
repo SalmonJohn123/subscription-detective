@@ -30,6 +30,11 @@ class DuplicateNameError(ValueError):
     pass
 
 
+def is_ticked(value) -> bool:
+    """A checkbox or true/false value from a form, the API or a CSV file."""
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
 def validate_fields(raw: dict, *, partial: bool = False) -> tuple[dict, dict]:
     """Check user input. Returns (clean values, {field: error message}).
 
@@ -51,6 +56,10 @@ def validate_fields(raw: dict, *, partial: bool = False) -> tuple[dict, dict]:
             clean[field] = validator(raw[field])
         except ValueError as error:
             errors[field] = str(error)
+
+    # "trial": the next payment is the first charge after a free trial
+    if raw.get("trial") is not None:
+        clean["trial"] = is_ticked(raw["trial"])
 
     if raw.get("notes") is not None:
         notes = str(raw["notes"]).strip()
@@ -101,6 +110,7 @@ def create_subscription(db: Session, user: User, clean: dict, *, lookup: Lookup 
         billing_cycle=clean["billing_cycle"],
         category=category,
         next_payment=clean["next_payment"],
+        trial_ends=clean["next_payment"] if clean.get("trial") else None,
         notes=clean.get("notes"),
     )
     sub.set_name(clean["name"])
@@ -127,7 +137,11 @@ def update_subscription(db: Session, user: User, sub: Subscription, clean: dict)
             remember_category(db, user, sub.name, new_category)
         sub.category = new_category
     if "next_payment" in clean:
+        if sub.trial_ends is not None:       # the trial still ends on the (new) first payment
+            sub.trial_ends = clean["next_payment"]
         sub.next_payment = clean["next_payment"]
+    if "trial" in clean:
+        sub.trial_ends = sub.next_payment if clean["trial"] else None
     if "notes" in clean:
         sub.notes = clean["notes"]
     db.commit()

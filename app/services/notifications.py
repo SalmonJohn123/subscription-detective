@@ -4,7 +4,8 @@ Reminders about upcoming payments: in the app (the bell in the top bar) and by e
 How it fits together:
 - refresh() turns the user's upcoming payments into Notification rows. Each payment
   gets at most one "soon" reminder (N days before, N chosen in Settings) and one
-  "big" heads-up (30 days before a yearly or quarterly renewal). Running it again
+  "big" heads-up (30 days before a yearly or quarterly renewal). The first charge
+  after a free trial gets a "trial" reminder instead, at least 3 days early. Running it again
   never makes duplicates, so it is safe to run as often as we like.
 - send_reminder_email() emails the reminders that have not been emailed yet, as one
   email per user ("digest"), if the user switched reminder emails on.
@@ -136,7 +137,12 @@ def update_settings(db: Session, user: User, *, email, remind_email: bool, remin
 def _line_parts(notification: Notification, today: date) -> tuple[str, str, str]:
     sub = notification.subscription
     days_left = (notification.due_date - today).days
-    text = f"{sub.name}: ${notification.amount:,.2f} {when(days_left)} ({notification.due_date:%a, %b} {notification.due_date.day})"
+    day = f"{notification.due_date:%a, %b} {notification.due_date.day}"
+    if notification.kind == "trial":
+        text = (f"{sub.name}: free trial ends {when(days_left)} ({day}), then ${notification.amount:,.2f} "
+                f"{sub.billing_cycle}. Cancel before then if you don't want it.")
+        return sub.name, text, cancel_link(sub.name).url
+    text = f"{sub.name}: ${notification.amount:,.2f} {when(days_left)} ({day})"
     if notification.kind == "big":
         text += f" - {sub.billing_cycle} renewal"
     return sub.name, text, cancel_link(sub.name).url
@@ -146,8 +152,11 @@ def compose_email(user: User, notifications: list[Notification], today: date, ba
     first = notifications[0]
     if len(notifications) == 1:
         days_left = (first.due_date - today).days
-        prefix = "Heads-up: " if first.kind == "big" else ""
-        subject = f"{prefix}{first.subscription.name} renews {when(days_left)} (${first.amount:,.2f})"
+        if first.kind == "trial":
+            subject = f"Your {first.subscription.name} free trial ends {when(days_left)} (then ${first.amount:,.2f})"
+        else:
+            prefix = "Heads-up: " if first.kind == "big" else ""
+            subject = f"{prefix}{first.subscription.name} renews {when(days_left)} (${first.amount:,.2f})"
     else:
         subject = f"{len(notifications)} subscription payments coming up"
     total = sum(n.amount for n in notifications)

@@ -1,33 +1,32 @@
 """
-Email scan endpoints: find subscriptions in the last 30 days of email.
+Email scan endpoints for developers and tests.
 
-Two ways in:
-- POST /api/scan/mailbox  - read your inbox over IMAP with an app password
-- POST /api/scan/upload   - upload .eml or .mbox files you exported yourself
+- POST /api/scan/upload   - scan .eml or .mbox files (e.g. examples/sample-emails.mbox)
 
-Both only *suggest*. Add the ones you want with POST /api/subscriptions.
-Passwords and emails are never stored.
+People scan their Gmail on the web page (Sign in with Google). Scans only *suggest*:
+add the ones you want with POST /api/subscriptions. Emails are never stored.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app.api.schemas import AiCheckOut, AiRejectedOut, EmailEvidenceOut, MailboxScanIn, ScanOut, ScanSuggestionOut
-from app.core.email_scan import MAX_UPLOAD_BYTES, messages_from_files
+from app.api.schemas import (AiCheckOut, AiRejectedOut, EmailEvidenceOut, ScanOut, ScanSuggestionOut,
+                             SkippedSendersIn, SkippedSendersOut)
+from app.core.email_scan import MAX_UPLOAD_BYTES, NOT_SUBSCRIPTION_DOMAINS, messages_from_files
 from app.db import get_db
 from app.deps import get_today, require_api_user
 from app.models import User
-from app.services.mailbox import MailboxError, fetch_recent
+from app.services import skipped_senders
 from app.services.scan_review import ScanReview, review
 
 router = APIRouter(prefix="/api/scan", tags=["email scan"])
 
-THROTTLED = "Too many mailbox scans. Please wait a few minutes and try again."
+THROTTLED = "Too many email scans. Please wait a few minutes and try again."
 
 
 def scan_out(result: ScanReview) -> ScanOut:
@@ -53,32 +52,6 @@ def scan_out(result: ScanReview) -> ScanOut:
     )
 
 
-def scan_mailbox(request: Request, db: Session, user: User, provider: str, address: str,
-                 password: str, days: int, today: date) -> ScanReview:
-    """Shared by the API and the web page. Raises MailboxError or PermissionError (throttled)."""
-    if not request.app.state.scan_throttle.allow(user.id):
-        raise PermissionError(THROTTLED)
-    messages = fetch_recent(provider, address, password, since=today - timedelta(days=days))
-    return review(db, user, messages, today, days, request.app.state.ai_checker)
-
-
-@router.post("/mailbox", response_model=ScanOut)
-def mailbox(body: MailboxScanIn, request: Request, user: User = Depends(require_api_user),
-            db: Session = Depends(get_db), today: date = Depends(get_today)):
-    """Scan your inbox for receipts, renewals, trials, price changes and cancellations.
-
-    Needs an **app password** (Gmail, Yahoo, iCloud and AOL all offer them), not your
-    normal password. The inbox is opened read-only; nothing is stored."""
-    try:
-        result = scan_mailbox(request, db, user, body.provider, body.email,
-                              body.app_password.get_secret_value(), body.days, today)
-    except PermissionError as error:
-        raise HTTPException(status_code=429, detail=str(error)) from None
-    except MailboxError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from None
-    return scan_out(result)
-
-
 async def read_email_files(files: list[UploadFile]) -> list[tuple[str, bytes]]:
     out, total = [], 0
     for upload in files:
@@ -101,5 +74,33 @@ async def upload(request: Request, files: list[UploadFile] = File(description=".
         messages = messages_from_files(await read_email_files(files))
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
-    return scan_out(await run_in_threadpool(review, db, user, messages, today, days,
-                                            request.app.state.ai_checker))
+    return scan_out(await run_in_threadpool(review, db, user, messages, today, days, request.app.state.ai_checker,
+                                            None, skipped_senders.skip_set(db, user)))
+
+
+def _skipped(db: Session, user: User) -> SkippedSendersOut:
+    return SkippedSendersOut(yours=skipped_senders.list_yours(db, user), built_in=sorted(NOT_SUBSCRIPTION_DOMAINS))
+
+
+@router.get("/skipped-senders", response_model=SkippedSendersOut)
+def list_skipped(user: User = Depends(require_api_user), db: Session = Depends(get_db)):
+    """Senders that scans leave out completely (they never send subscriptions)."""
+    return _skipped(db, user)
+
+
+@router.post("/skipped-senders", response_model=SkippedSendersOut)
+def add_skipped(body: SkippedSendersIn, user: User = Depends(require_api_user), db: Session = Depends(get_db)):
+    """Skip more senders in future scans. Values that are not a domain or address are ignored."""
+    try:
+        skipped_senders.add(db, user, body.domains)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    return _skipped(db, user)
+
+
+@router.delete("/skipped-senders/{domain}", response_model=SkippedSendersOut)
+def remove_skipped(domain: str, user: User = Depends(require_api_user), db: Session = Depends(get_db)):
+    """Let scans look at this sender again."""
+    if not skipped_senders.remove(db, user, domain):
+        raise HTTPException(status_code=404, detail="That sender is not in your skipped list.")
+    return _skipped(db, user)

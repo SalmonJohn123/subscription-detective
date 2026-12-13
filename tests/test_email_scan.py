@@ -153,3 +153,28 @@ def test_cancelled_and_trial_kinds_are_kept():
     assert candidates["Hulu"].kind == "cancelled"
     assert candidates["Duolingo"].kind == "trial"
     assert candidates["Duolingo"].next_payment == date(2026, 12, 8)
+
+
+def test_traditional_chinese_renewal_notice():
+    raw = E.make_email("Netflix <info@account.netflix.com>", "您的高級方案即將延續", "2026-09-28",
+                       text="來信提醒您，高級方案將自動延續，您無需採取任何動作。\n您的方案\n高級\n每月 USD26.99")
+    f = finding(raw)
+    assert (f.service, f.kind, f.amount, f.currency, f.cycle) == ("Netflix", "upcoming", Decimal("26.99"), "USD", "monthly")
+    assert f.message.subject == "您的高級方案即將延續"          # the email itself is shown as it was
+
+
+def test_to_simplified():
+    from app.core.email_scan import to_simplified
+    assert to_simplified("訂閱 會員 續費 帳單 試用 收據") == "订阅 会员 续费 账单 试用 收据"
+    assert to_simplified("Netflix 每月 USD26.99") == "Netflix 每月 USD26.99"
+
+
+def test_looks_relevant_in_traditional_chinese():
+    assert looks_relevant("您的會員即將續費", "shop@example.com")
+
+
+def test_new_subscription_confirmed():
+    raw = E.make_email("SpaceXAI <noreply@grok.com>", "Your X Subscription is ready", "2026-11-30",
+                       text="Thanks for subscribing to SuperGrok. You will be billed $30.00 monthly.")
+    f = finding(raw)
+    assert (f.service, f.kind, f.amount, f.cycle) == ("SuperGrok", "started", Decimal("30.00"), "monthly")

@@ -31,8 +31,8 @@
   <ul>
     {% for r in reminders %}
     <li>
-      <span class="reminder-icon" aria-hidden="true">{{ '⏰' if r.kind == 'soon' else '📅' }}</span>
-      <span><strong>{{ r.payment.subscription.name }}</strong> renews {{ r.when }}
+      <span class="reminder-icon" aria-hidden="true">{{ '⏳' if r.kind == 'trial' else ('⏰' if r.kind == 'soon' else '📅') }}</span>
+      <span><strong>{{ r.payment.subscription.name }}</strong> {% if r.kind == 'trial' %}free trial ends {{ r.when }}, then charged{% else %}renews {{ r.when }}{% endif %}
         <span class="muted">({{ r.payment.date | nice_date }})</span>
         {% if r.kind == 'big' %}<span class="tag">{{ r.payment.subscription.billing_cycle }}</span>{% endif %}
       </span>

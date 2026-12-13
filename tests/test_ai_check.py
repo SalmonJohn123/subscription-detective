@@ -8,7 +8,7 @@ from datetime import date
 
 import emails as E
 import pytest
-from conftest import csrf_from
+from conftest import scan_emails
 
 from app.config import _ollama_url
 from app.core.email_scan import parse_message
@@ -47,6 +47,8 @@ class FakeOllama:
         if "trip receipt" in email:
             answer = {"reason": "A ride receipt, not a membership fee.", "kind": "one_time_purchase",
                       "is_subscription": False}
+        elif "Weekly digest" in email:
+            answer = {"reason": "A newsletter.", "kind": "newsletter", "is_subscription": False}
         elif "Limited time offer" in email:
             answer = {"reason": "An ad for a free trial.", "kind": "promotion", "is_subscription": False}
         else:
@@ -83,9 +85,12 @@ def test_keeps_subscriptions_and_removes_the_rest(ollama, checker):
         ("Start your free trial of Premium", "promotion"),
         ("Your evening trip receipt, Dec 1", "one_time_purchase")]
     assert result.rejected[0].reason == "An ad for a free trial."
-    assert result.checked == 3 and result.skipped == ""
-    # The shipping email was not asked about: the rules already ignore it
-    assert not any("order has shipped" in p["messages"][1]["content"] for _, p in ollama.requests)
+    assert result.checked == 2 and result.skipped == ""
+    asked = [p["messages"][1]["content"] for _, p in ollama.requests]
+    # Not asked: the shipping email (the rules ignore it, and it never mentions a subscription), and
+    # Netflix: the rules found a price and a renewal date, which ads don't have
+    assert not any("order has shipped" in a or "Netflix" in a for a in asked)
+    assert result.sure == 1
 
 
 def test_similar_emails_are_asked_about_once(ollama, checker):
@@ -168,6 +173,7 @@ def ai_on(app, ollama):
     return ollama
 
 
+RAWS = [E.NETFLIX_RECEIPT, AD, RIDE_1]
 UPLOAD = [("files", ("a.eml", E.NETFLIX_RECEIPT, "message/rfc822")),
           ("files", ("b.eml", AD, "message/rfc822")),
           ("files", ("c.eml", RIDE_1, "message/rfc822"))]
@@ -184,24 +190,70 @@ def test_api_upload_with_ai_check(alice, scan_day, ai_on):
     assert [s["name"] for s in data["suggestions"]] == ["Netflix"]
     assert data["emails_checked"] == 3
     ai = data["ai_check"]
-    assert ai["model"] == "qwen3:4b" and ai["checked"] == 3 and ai["skipped"] == ""
+    assert ai["model"] == "qwen3:4b" and ai["checked"] == 2 and ai["skipped"] == ""
     assert [(r["sender"], r["kind"]) for r in ai["rejected"]] == [("Spotify", "promotion"),
                                                                    ("Uber Receipts", "one_time_purchase")]
 
 
-def test_results_page_lists_what_was_filtered(alice, scan_day, ai_on):
-    token = csrf_from(alice.get("/scan").text)
-    page = " ".join(alice.post("/scan/upload", data={"csrf_token": token, "days": "30"}, files=UPLOAD).text.split())
+def test_results_page_lists_what_was_filtered(alice, scan_day, ai_on, monkeypatch):
+    page = " ".join(scan_emails(alice, monkeypatch, *RAWS).text.split())
     assert 'value="Netflix"' in page and 'value="Uber One"' not in page
-    assert "AI check (qwen3:4b) looked at 3 kinds of email and filtered out 2" in page
+    assert "AI check (qwen3:4b) looked at 2 kinds of email and filtered out 2" in page
     assert "Filtered out by the AI check (2)" in page
+    assert ("<strong>3</strong> emails read</li> <li><strong>3</strong> recognized by the rules</li> "
+            "<li><strong>2</strong> removed by the AI check</li> <li><strong>1</strong> subscription</li>") in page
+    assert "found by Gmail search" not in page                         # app-password scan: no Gmail step
     assert "A ride receipt, not a membership fee." in page and "Ad or promotion" in page
 
 
-def test_results_page_when_ollama_is_off(alice, scan_day, ai_on):
+def test_results_page_when_ollama_is_off(alice, scan_day, ai_on, monkeypatch):
     ai_on.fail = urllib.error.URLError(ConnectionRefusedError())
-    token = csrf_from(alice.get("/scan").text)
-    page = alice.post("/scan/upload", data={"csrf_token": token, "days": "30"}, files=UPLOAD).text
+    page = scan_emails(alice, monkeypatch, *RAWS).text
     assert "The AI check was skipped: Ollama is not running" in page
     assert 'value="Uber One"' in page                                 # the rules' results are still shown
     assert "Filtered out by the AI check" not in page
+
+
+def test_results_page_lists_every_email_checked(alice, scan_day, ai_on, monkeypatch):
+    page = " ".join(scan_emails(alice, monkeypatch, *RAWS, E.SHIPPING).text.split())
+    assert "All 4 emails checked" in page
+    rows = page.split('id="all-emails"')[1]
+    # newest first: the ride (Dec 1), the ad (Nov 30), the shipping email (Nov 29), Netflix (Nov 15)
+    order = [rows.index(s) for s in ("Your evening trip receipt", "Start your free trial", "Your order has shipped",
+                                     "Your Netflix payment receipt")]
+    assert order == sorted(order)
+    assert "Removed by AI check" in rows and "A ride receipt, not a membership fee." in rows
+    assert "Not recognized" in rows
+    assert '<span class="outcome outcome-suggested">Suggested</span> <div class="muted">Netflix</div>' in rows
+
+
+
+# ---------- Emails the rules miss ----------
+NOTION = make_email("Notion <team@makenotion.com>", "Notion Plus is now yours", "2026-11-25",
+                    text="Your subscription gives you unlimited blocks.\nYou'll pay $10.00 every month.")
+DIGEST = make_email("Tech News <news@technews.example>", "Weekly digest", "2026-11-26",
+                    text="Weekly digest: top stories.\nManage your subscription or unsubscribe.")
+
+
+def test_ai_rescues_a_subscription_the_rules_missed(alice, scan_day, ai_on):
+    from app.core.email_scan import detect
+    assert detect(parse_message(NOTION)) is None                         # the rules alone miss it
+    files = [("files", ("n.eml", NOTION, "message/rfc822")), ("files", ("d.eml", DIGEST, "message/rfc822"))]
+    data = alice.post("/api/scan/upload", files=files).json()
+    assert [(s["name"], s["kind"]) for s in data["suggestions"]] == [("Notion", "receipt")]
+    assert data["ai_check"]["checked"] == 2 and data["ai_check"]["rejected"] == []   # the digest just stays out
+
+
+def test_rescue_needs_a_subscription_word(ollama, checker):
+    shop = make_email("Shop <orders@shop.example>", "Thanks for shopping", "2026-11-25", text="See you soon.")
+    result = checker.check(msgs(shop))
+    assert ollama.requests == [] and result.rescued == {}
+
+
+def test_key_lines_come_first():
+    marketing = make_email("Amazon Prime <prime@amazon.com>", "Welcome to Prime!", "2026-10-22",
+                           text="Your Benefits\nShop now\n" + "Great deals every day.\n" * 80
+                                + "Renewal date: April 22, 2027\nYour membership renews at $7.49 per month.")
+    text = ai_check.describe(parse_message(marketing))
+    key = text.split("Key lines:")[1].split("Start of the email:")[0]
+    assert "Renewal date: April 22, 2027" in key and "$7.49" in key and "Great deals" not in key

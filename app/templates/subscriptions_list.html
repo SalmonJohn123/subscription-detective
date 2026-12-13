@@ -26,6 +26,39 @@
   {% if q %}<a href="/subscriptions?sort={{ sort }}">Clear search</a>{% endif %}
 </form>
 
+{% if not q %}
+<section class="card trials" aria-labelledby="trials-heading">
+  <h2 id="trials-heading">Free trials</h2>
+  {% if trials %}
+  <p class="muted small">Cancel before the trial ends if you don't want to pay. We remind you a few days before.</p>
+  <ul class="trial-list">
+    {% for row in trials %}
+    <li class="trial {{ 'trial-urgent' if row.trial_days <= 3 }}">
+      <div>
+        <strong>{{ row.sub.name }}</strong>
+        <span class="trial-countdown">
+          {% if row.trial_days == 0 %}ends today{% elif row.trial_days == 1 %}ends tomorrow{% else %}ends in {{ row.trial_days }} days{% endif %}
+        </span>
+        <div class="small muted">
+          {{ row.sub.trial_ends | nice_date }}: first charge {{ row.sub.cost | money }}, then {{ row.sub.billing_cycle }}
+        </div>
+      </div>
+      <div class="actions">
+        {{ cancel_button(row.sub.name) }}
+        <a href="/subscriptions/{{ row.sub.id }}/edit">Edit</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted small">
+    No free trials right now. When you start one, add it and tick <strong>This is a free trial</strong>:
+    we remind you before the first charge.
+  </p>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if rows %}
 <div class="table-wrap">
   <table class="table">
@@ -45,6 +78,7 @@
       <tr>
         <td>
           {{ row.sub.name }}
+          {% if row.trial_days is not none %}<span class="tag tag-trial">Trial</span>{% endif %}
           {% if row.sub.notes %}<div class="muted small">{{ row.sub.notes }}</div>{% endif %}
         </td>
         <td><span class="tag">{{ row.sub.category }}</span></td>

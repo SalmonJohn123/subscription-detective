@@ -64,18 +64,21 @@ def list_page(request: Request, sort: str = "name", q: str = "",
             "sub": sub,
             "monthly": monthly_cost(sub.cost, sub.billing_cycle),
             "next": service.effective_next_payment(sub, today),
+            "trial_days": (sub.trial_ends - today).days if sub.on_trial(today) else None,
         })
     sort = sort if sort in SORTS else "name"
     rows.sort(key=SORTS[sort][1])
+    # Free trials get their own section at the top, the one ending soonest first
+    trials = sorted((row for row in rows if row["trial_days"] is not None), key=lambda row: row["trial_days"])
     return render(request, "subscriptions_list.html",
-                  {"rows": rows, "sort": sort, "sorts": SORTS, "q": q, "today": today}, user=user)
+                  {"rows": rows, "trials": trials, "sort": sort, "sorts": SORTS, "q": q, "today": today}, user=user)
 
 
 @router.get("/new", response_class=HTMLResponse)
 def new_page(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db),
              today: date = Depends(get_today)):
     values = {"name": "", "cost": "", "billing_cycle": "monthly", "category": "",
-              "next_payment": today.isoformat(), "notes": ""}
+              "next_payment": today.isoformat(), "trial": "", "notes": ""}
     return _form_page(request, db, user, values=values, errors={})
 
 
@@ -83,6 +86,7 @@ def new_page(request: Request, user: User = Depends(require_web_user), db: Sessi
 async def create(request: Request, user: User = Depends(require_web_user), db: Session = Depends(get_db),
                  lookup: Lookup | None = Depends(category_lookup)):
     form = await read_form(request)
+    form["trial"] = form.get("trial", "")        # an unticked checkbox is not sent at all
     clean, errors = service.validate_fields(form)
     if not errors:
         try:
@@ -103,7 +107,8 @@ def edit_page(subscription_id: int, request: Request, user: User = Depends(requi
     # Show the next payment that is still to come (a stored date in the past has been paid)
     next_payment = service.effective_next_payment(sub, today)
     values = {"name": sub.name, "cost": f"{sub.cost:.2f}", "billing_cycle": sub.billing_cycle,
-              "category": sub.category, "next_payment": next_payment.isoformat(), "notes": sub.notes or ""}
+              "category": sub.category, "next_payment": next_payment.isoformat(),
+              "trial": "1" if sub.on_trial(today) else "", "notes": sub.notes or ""}
     return _form_page(request, db, user, values=values, errors={}, sub=sub)
 
 
@@ -112,6 +117,7 @@ async def update(subscription_id: int, request: Request, user: User = Depends(re
                  db: Session = Depends(get_db)):
     sub = _owned_or_404(db, user, subscription_id)
     form = await read_form(request)
+    form["trial"] = form.get("trial", "")        # an unticked checkbox is not sent at all
     clean, errors = service.validate_fields(form)
     if not errors:
         try:

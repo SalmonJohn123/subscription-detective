@@ -557,3 +557,40 @@ def test_thorough_scan_stays_under_the_per_minute_limit():
     t = gmail_api.THOROUGH
     worst_units = 700 + t.max_listed * gmail_api.COST_HEADERS + t.max_full * gmail_api.COST_FULL
     assert worst_units / gmail_api.UNITS_PER_MINUTE < 7.5                  # "about 7 minutes"
+
+
+
+# ---------- The AI check starts while emails are still downloading ----------
+def test_each_email_is_handed_on_as_soon_as_it_is_downloaded(google):
+    arrived = []
+    messages = gmail_api.fetch_recent(TOKEN, date(2026, 11, 6), date(2026, 12, 6), on_message=arrived.append)
+    assert len(arrived) == len(messages) == 5
+    assert {m.subject for m in arrived} == {m.subject for m in messages}
+
+
+def test_scan_asks_the_ai_while_downloading_and_only_once(alice, app, google, google_ready, monkeypatch):
+    from app.services import ai_check
+    asked = []
+
+    def ollama(url, payload, timeout):
+        asked.append(payload["messages"][1]["content"].splitlines()[1])      # "Subject: ..."
+        answer = {"reason": "ok", "kind": "receipt", "is_subscription": True}
+        return {"message": {"role": "assistant", "content": json.dumps(answer)}}
+
+    monkeypatch.setattr(ai_check, "HTTP", ollama)
+    app.state.ai_checker = ai_check.AiChecker("http://ollama.test", "qwen3:4b")
+    early_calls = []
+    real_early = ai_check.AiChecker.early
+
+    def spy_early(self, skip=frozenset()):
+        answers = real_early(self, skip)
+        real_add = answers.add
+        answers.add = lambda msg: (early_calls.append(msg.subject), real_add(msg))
+        return answers
+
+    monkeypatch.setattr(ai_check.AiChecker, "early", spy_early)
+    state = sign_in(alice)
+    page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
+    assert page.status_code == 200 and "Netflix" in page.text
+    assert len(early_calls) == 5                          # every downloaded email went to the AI check at once
+    assert len(asked) == len(set(asked))                  # and no email was asked about twice

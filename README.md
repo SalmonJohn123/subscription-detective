@@ -226,7 +226,10 @@ was skipped. To use another model set `SD_OLLAMA_MODEL` (for example `qwen3:8b`,
 more accurate and still fast on a graphics card); to switch the check off set
 `SD_OLLAMA_URL=off`. Similar emails (the same sender and subject apart from
 numbers) are asked about once, and the check gives up after 5 minutes and keeps
-the rest.
+the rest. It starts on each email as soon as Gmail has sent it, while the scan is
+still waiting for quota to download the others, and asks two questions at a time
+(the very first alone, so a stopped Ollama is noticed after one try). Most answers
+are ready when the download finishes, so the check adds little to the scan's time.
 
 How the rules and the model work together:
 

@@ -257,3 +257,90 @@ def test_key_lines_come_first():
     text = ai_check.describe(parse_message(marketing))
     key = text.split("Key lines:")[1].split("Start of the email:")[0]
     assert "Renewal date: April 22, 2027" in key and "$7.49" in key and "Great deals" not in key
+
+
+# ---------- Asking early and two at a time ----------
+import threading
+import time
+
+
+class CountingOllama(FakeOllama):
+    """Like FakeOllama, but slow enough to see how many questions are in flight at once."""
+
+    def __init__(self, delay=0.05):
+        super().__init__()
+        self.delay, self.in_flight, self.max_in_flight, self.events = delay, 0, 0, []
+        self._lock = threading.Lock()
+
+    def __call__(self, url, payload, timeout):
+        with self._lock:
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+            self.events.append("start")
+        try:
+            time.sleep(self.delay)
+            return super().__call__(url, payload, timeout)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+                self.events.append("end")
+
+
+def ads(count):
+    """Ads with different subjects, so each is its own question."""
+    return [make_email("Spotify <no-reply@spotify.com>", f"Start your free trial of Premium {chr(65 + i)}x",
+                       "2026-11-30", text="Limited time offer! Start your free trial today, then $11.99 / month.\n")
+            for i in range(count)]
+
+
+def test_questions_go_out_two_at_a_time(monkeypatch, checker):
+    fake = CountingOllama()
+    monkeypatch.setattr(ai_check, "HTTP", fake)
+    result = checker.check(msgs(*ads(6)))
+    assert result.checked == 6 and len(result.rejected) == 6
+    assert fake.max_in_flight == ai_check.PARALLEL == 2
+    assert fake.events[:2] == ["start", "end"]          # the first question goes alone
+
+
+def test_answers_asked_early_are_not_asked_again(ollama, checker):
+    emails = msgs(E.NETFLIX_RECEIPT, AD, RIDE_1, RIDE_2)
+    early = checker.early()
+    for msg in emails:                                    # as the Gmail scan downloads them
+        early.add(msg)
+    try:
+        result = checker.check(emails, early=early)
+    finally:
+        early.close()
+    assert len(ollama.requests) == 2                      # the ad, and one for both rides
+    assert result.checked == 2 and len(result.rejected) == 3
+    assert [m.subject for m in result.kept] == ["Your Netflix payment receipt"]
+
+
+def test_early_check_leaves_skipped_senders_alone(ollama, checker):
+    early = checker.early(frozenset({"uber.com"}))
+    ride = msgs(RIDE_1)[0]
+    early.add(ride)
+    early.close()
+    assert early.answer(ride) is None and ollama.requests == []
+
+
+def test_time_budget_counts_from_the_start_of_the_scan(ollama):
+    checker = AiChecker("http://ollama.test", "qwen3:4b", time_budget=0.05)
+    early = checker.early()
+    time.sleep(0.1)                                       # the download took longer than the budget
+    result = checker.check(msgs(AD), early=early)
+    early.close()
+    assert "took too long" in result.skipped and ollama.requests == []
+    assert len(result.kept) == 1
+
+
+def test_closing_cancels_questions_not_sent_yet(monkeypatch, checker):
+    fake = CountingOllama(delay=0.2)
+    monkeypatch.setattr(ai_check, "HTTP", fake)
+    early = checker.early()
+    for msg in msgs(*ads(8)):
+        early.add(msg)
+    time.sleep(0.05)
+    early.close()                                         # e.g. Gmail stopped the scan
+    time.sleep(0.5)
+    assert len(fake.requests) <= 1 + ai_check.PARALLEL     # what was already running, nothing more

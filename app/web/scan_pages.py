@@ -100,20 +100,29 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
     limits = gmail_api.THOROUGH
 
     def work(job: ScanJob) -> None:
-        """Runs in the background: sign in with the code, read Gmail, review the emails."""
+        """Runs in the background: sign in with the code, read Gmail, review the emails.
+        The AI check starts on each email as soon as it is downloaded (Gmail's quota makes
+        downloading slow), so most answers are ready when the download is done."""
+        checker = app.state.ai_checker
+        early = None
         try:
             with app.state.session_factory() as session:
                 owner = session.get(User, user_id)
                 skip = skipped_senders.skip_set(session, owner)
+                early = checker.early(skip) if checker else None
                 messages, search = gmail_api.scan_gmail(client, code, redirect_uri, today - timedelta(days=days),
-                                                        today, skip, limits, job.stats)
-                job.result = review(session, owner, messages, today, days, app.state.ai_checker, search, skip,
-                                    progress=job.stats)
+                                                        today, skip, limits, job.stats,
+                                                        on_message=early.add if early else None)
+                job.result = review(session, owner, messages, today, days, checker, search, skip,
+                                    progress=job.stats, early=early)
         except gmail_api.GmailError as problem:
             job.error, job.status_code = str(problem), 400
         except Exception:
             log.exception("Gmail scan failed")
             job.error, job.status_code = "The scan stopped unexpectedly. Please try again.", 500
+        finally:
+            if early is not None:
+                early.close()               # a failed scan: drop questions not asked yet
 
     request.app.state.scan_jobs.start(user.id, ScanJob(days=days, detail="thorough"), work)
     return RedirectResponse("/scan/progress", status_code=303)

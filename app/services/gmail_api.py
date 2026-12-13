@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -509,15 +510,24 @@ def _full_message(token: str, message_id: str) -> MailMessage | None:
 
 
 def fetch_recent(token: str, since: date, today: date | None = None, stats: SearchStats | None = None,
-                 skip: frozenset[str] = frozenset(), limits: Limits | None = None) -> list[MailMessage]:
+                 skip: frozenset[str] = frozenset(), limits: Limits | None = None,
+                 on_message: Callable[[MailMessage], None] | None = None) -> list[MailMessage]:
     """Emails received since `since` that look like receipts / billing emails.
 
     1. Gmail searches by subject words, in parts that each get a share (cheap).
     2. If there are many, read just sender + subject; drop repeats; senders take turns (20 units each).
     3. Download the chosen emails whole (60 units each).
-    Requests are paced to stay under Gmail's per-minute limit, so a big inbox takes longer."""
+    Requests are paced to stay under Gmail's per-minute limit, so a big inbox takes longer.
+    `on_message` is called with each email as soon as it is downloaded (the AI check starts
+    on it while the rest are still waiting for quota)."""
     stats = stats if stats is not None else SearchStats()
     limits = limits or standard_limits()
+
+    def download(token_: str, message_id: str) -> MailMessage | None:
+        message = _full_message(token_, message_id)
+        if message is not None and on_message is not None:
+            on_message(message)
+        return message
 
     def counted(fetch):
         def run(message_id):
@@ -536,19 +546,20 @@ def fetch_recent(token: str, since: date, today: date | None = None, stats: Sear
             stats.headers_read = len(heads)
             ids = pick_emails(heads, limits.max_full)
         stats.start("Downloading emails", len(ids))
-        messages = [m for m in pool.map(counted(_full_message), ids) if m]
+        messages = [m for m in pool.map(counted(download), ids) if m]
     stats.downloaded = len(messages)
     return messages
 
 
 def scan_gmail(client: GoogleClient, code: str, redirect_uri: str, since: date,
                today: date | None = None, skip: frozenset[str] = frozenset(), limits: Limits | None = None,
-               stats: SearchStats | None = None) -> tuple[list[MailMessage], SearchStats]:
+               stats: SearchStats | None = None,
+               on_message: Callable[[MailMessage], None] | None = None) -> tuple[list[MailMessage], SearchStats]:
     """The whole visit: code -> token -> emails, then the token is revoked."""
     stats = stats if stats is not None else SearchStats()
     stats.start("Signing in to Gmail")
     token = exchange_code(client, code, redirect_uri)
     try:
-        return fetch_recent(token, since, today, stats, skip, limits), stats
+        return fetch_recent(token, since, today, stats, skip, limits, on_message), stats
     finally:
         revoke(token)

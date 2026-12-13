@@ -56,7 +56,7 @@ struct ScanView: View {
                 Text("Sign in with Google and allow read-only access. The server reads the last year of your email (about 7 minutes), then withdraws the access. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
                 Button { connectGmail() } label: {
                     HStack { if signingIn { ProgressView() }; Text(signingIn ? "Waiting for Google…" : (result == nil ? "Connect Gmail" : "Scan again")) }
-                }.buttonStyle(PrimaryButton()).disabled(signingIn || google == nil).accessibilityIdentifier("connectGmail")
+                }.buttonStyle(PrimaryButton()).disabled(signingIn).accessibilityIdentifier("connectGmail")
             }
         }.card()
     }
@@ -103,6 +103,7 @@ struct ScanView: View {
         Task {
             defer { signingIn = false }
             do {
+                if google == nil { google = try? await store.api.request("/api/scan/google") }   // the first check may have failed
                 let start: GoogleStart = try await store.api.request("/api/scan/google/start", method: "POST")
                 _ = try await webAuthenticationSession.authenticate(using: start.authUrl, callbackURLScheme: start.callbackScheme, preferredBrowserSession: .shared)
                 added = []

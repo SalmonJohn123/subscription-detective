@@ -11,11 +11,12 @@ enum Palette {
 }
 struct PrimaryButton: ButtonStyle {
     var dark = false
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 16, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 17)
             .foregroundStyle(dark ? .white : Palette.ink)
             .background(dark ? Palette.ink : Palette.lime, in: RoundedRectangle(cornerRadius: 18))
-            .opacity(configuration.isPressed ? 0.65 : 1)
+            .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.65 : 1)   // a disabled button must look it
     }
 }
 struct BrandIcon: View {

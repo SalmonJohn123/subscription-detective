@@ -31,3 +31,10 @@ def test_normalize_category():
     assert normalize_category("pets") == "Pets"
     assert normalize_category("PETS", existing=["Pets"]) == "Pets"
     assert normalize_category("") == "Other"
+
+
+def test_financial_news_services_are_news():
+    from app.core.categories import service_candidates
+    assert service_candidates("Seeking Alpha Premium") == [("seeking alpha", "News")]
+    assert service_candidates("Motley Fool Stock Advisor") == [("motley fool", "News")]
+    assert service_candidates("Microsoft 365") == [("microsoft 365", "Software")]   # "ft" is a whole word only

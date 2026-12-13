@@ -101,13 +101,14 @@ struct SubscriptionEditor: View {
     @State private var notes = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var categoryHint: String?
+    @State private var categoryHint: CategorySuggestion?
+    @State private var lookingUpOnline = false
     private let categories = ["Entertainment", "Music", "Gaming", "Software", "Health", "News", "Education", "Shopping", "Food", "Other"]
     var body: some View {
         NavigationStack {
             Form {
                 Section("The essentials") {
-                    TextField("Service name", text: $name).accessibilityIdentifier("serviceName")
+                    TextField("Service name", text: $name).autocorrectionDisabled().accessibilityIdentifier("serviceName")
                     HStack { Text("USD").foregroundStyle(Palette.muted); TextField("Amount", text: $cost).keyboardType(.decimalPad).accessibilityIdentifier("planAmount") }
                     Picker("Billing cycle", selection: $cycle) { ForEach(["weekly", "monthly", "quarterly", "yearly"], id: \.self) { Text($0.capitalized).tag($0) } }
                     DatePicker(subscription == nil ? "Next payment" : "Billing anchor date", selection: $date, displayedComponents: .date)
@@ -117,7 +118,7 @@ struct SubscriptionEditor: View {
                         Text("Detect automatically").tag("")
                         ForEach(Array(Set(categories + (category.isEmpty ? [] : [category]))).sorted(), id: \.self) { Text($0).tag($0) }
                     }
-                    if let categoryHint, category.isEmpty { Button("Use suggested category: \(categoryHint)") { category = categoryHint }.font(.caption) }
+                    if category.isEmpty { categorySuggestionView }
                     TextField("Notes (optional)", text: $notes, axis: .vertical).lineLimit(3...6)
                 } footer: { Text("Amounts are tracked in USD. The billing anchor preserves your original renewal day across shorter months.") }
                 if let suggestion {
@@ -142,15 +143,46 @@ struct SubscriptionEditor: View {
                     notes = subscription?.notes ?? suggestion?.note ?? ""
                 }
                 .task(id: name) {
-                    categoryHint = nil
+                    categoryHint = nil; lookingUpOnline = false
                     guard name.count >= 3, category.isEmpty else { return }
                     do {
                         try await Task.sleep(for: .milliseconds(450))
                         let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? ""
-                        let result: CategorySuggestion = try await store.api.request("/api/categories/suggest?name=\(encoded)&online=false")
-                        if !Task.isCancelled { categoryHint = result.suggested }
+                        let local: CategorySuggestion = try await store.api.request("/api/categories/suggest?name=\(encoded)&online=false")
+                        guard !Task.isCancelled else { return }
+                        categoryHint = local
+                        // Not in the built-in list: like the web version, ask Wikidata once typing has paused
+                        // (only the name is sent; the server limits and caches lookups)
+                        guard local.suggested == nil, local.candidates?.isEmpty ?? true else { return }
+                        lookingUpOnline = true
+                        defer { lookingUpOnline = false }
+                        try await Task.sleep(for: .milliseconds(600))
+                        let online: CategorySuggestion = try await store.api.request("/api/categories/suggest?name=\(encoded)&online=true")
+                        if !Task.isCancelled { categoryHint = online }
                     } catch { /* A suggestion is optional; saving still validates on the server. */ }
                 }
+        }
+    }
+    @ViewBuilder private var categorySuggestionView: some View {
+        if lookingUpOnline {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Not a service we know. Looking it up online…") }.font(.caption).foregroundStyle(Palette.muted)
+        } else if let hint = categoryHint, let suggested = hint.suggested {
+            Button { category = suggested } label: {
+                switch hint.source {
+                case "yours": Text("You used **\(suggested)** for this before. Tap to use it.")
+                case "online": Text("Wikidata: “\(hint.description ?? "")” → **\(suggested)**. Tap to use it.")
+                default: Text("Looks like **\(suggested)**. Tap to use it.")
+                }
+            }.font(.caption).accessibilityIdentifier("categorySuggestion")
+        } else if let candidates = categoryHint?.candidates, !candidates.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Which one is it?").font(.caption).foregroundStyle(Palette.muted)
+                ForEach(candidates.prefix(4), id: \.self) { option in
+                    Button("\(option.service) → \(option.category)") { category = option.category }.font(.caption)
+                }
+            }
+        } else if let description = categoryHint?.description, !description.isEmpty {
+            Text("Wikidata: “\(description)”. Pick a category above.").font(.caption).foregroundStyle(Palette.muted)
         }
     }
     func save() {

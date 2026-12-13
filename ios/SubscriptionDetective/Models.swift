@@ -77,7 +77,13 @@ struct GoogleStatus: Decodable { let ready: Bool; let redirectUri: String }
 struct GoogleStart: Decodable { let authUrl: URL; let callbackScheme: String }
 struct ScanResult: Decodable { let emailsChecked: Int; let since: String; let suggestions: [ScanSuggestion] }
 struct CancelDestination: Decodable { let url: URL; let official: Bool }
-struct CategorySuggestion: Decodable { let suggested: String? }
+struct CategoryCandidate: Decodable, Hashable { let service: String; let category: String }
+struct CategorySuggestion: Decodable {
+    let suggested: String?
+    var source: String? = nil           // "yours" (picked before), "known" (built-in list) or "online" (Wikidata)
+    var description: String? = nil      // what Wikidata says the service is
+    var candidates: [CategoryCandidate]? = nil   // "Amazon": several services, no single answer
+}
 struct Upload { let name: String; let data: Data }
 
 // Date-only values deliberately avoid UTC conversion, which can shift renewal dates.

@@ -15,6 +15,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "python-multipart>=0.0.9",   # needed to read HTML form submissions
     "itsdangerous>=2.1",         # signs the login session cookie
+    "certifi>=2024.2",           # root certificates for HTTPS (Google, Wikidata)
 ]
 
 [project.optional-dependencies]

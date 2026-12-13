@@ -85,6 +85,10 @@ KNOWN_SERVICES = {
     "wall street journal": "News", "wsj": "News", "the economist": "News",
     "medium": "News", "kindle unlimited": "News", "audible": "News", "scribd": "News",
     "apple news+": "News",
+    # financial news and investment research
+    "seeking alpha": "News", "bloomberg": "News", "financial times": "News", "ft": "News",
+    "barron's": "News", "barrons": "News", "morningstar": "News", "motley fool": "News",
+    "the information": "News",
 
     # Education
     "duolingo": "Education", "coursera": "Education", "coursera plus": "Education",

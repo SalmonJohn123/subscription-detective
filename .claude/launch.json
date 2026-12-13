@@ -8,6 +8,13 @@
       "port": 8000
     },
     {
+      "name": "web-ai",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"],
+      "env": {"SD_OLLAMA_MODEL": "qwen3:8b"},
+      "port": 8000
+    },
+    {
       "name": "web-mac",
       "runtimeExecutable": ".venv/bin/python",
       "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--reload", "--port", "8000"],

@@ -14,9 +14,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from typing import Literal
-
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field
 
 from app.core.billing import annual_cost, monthly_cost, to_money
 from app.models import Subscription
@@ -39,6 +37,7 @@ class SubscriptionCreate(BaseModel):
     category: str | None = Field(default=None, examples=["Entertainment"],
                                  description="Leave empty to detect it from the name")
     next_payment: str = Field(examples=["2026-12-15"], description="YYYY-MM-DD")
+    trial: bool = Field(False, description="A free trial: next_payment is the day it ends and the first charge")
     notes: str | None = None
 
 
@@ -49,6 +48,7 @@ class SubscriptionUpdate(BaseModel):
     billing_cycle: str | None = None
     category: str | None = None
     next_payment: str | None = None
+    trial: bool | None = None
     notes: str | None = None
 
 
@@ -59,6 +59,7 @@ class SubscriptionOut(BaseModel):
     billing_cycle: str
     category: str
     next_payment: date
+    trial_ends: date | None = Field(description="Free trial: the day it ends and the first charge (null if not a trial)")
     notes: str | None
     monthly_cost: Decimal
     annual_cost: Decimal
@@ -67,7 +68,7 @@ class SubscriptionOut(BaseModel):
     def from_model(cls, sub: Subscription) -> SubscriptionOut:
         return cls(
             id=sub.id, name=sub.name, cost=to_money(sub.cost), billing_cycle=sub.billing_cycle,
-            category=sub.category, next_payment=sub.next_payment, notes=sub.notes,
+            category=sub.category, next_payment=sub.next_payment, trial_ends=sub.trial_ends, notes=sub.notes,
             monthly_cost=to_money(monthly_cost(sub.cost, sub.billing_cycle)),
             annual_cost=to_money(annual_cost(sub.cost, sub.billing_cycle)),
         )
@@ -108,7 +109,8 @@ class BudgetOut(BaseModel):
 class ReminderOut(BaseModel):
     date: date
     days_left: int
-    kind: str = Field(description="soon (within your reminder days) or big (yearly / quarterly renewal within 30 days)")
+    kind: str = Field(description="soon (within your reminder days), big (yearly / quarterly renewal within 30 days) "
+                                  "or trial (a free trial ends and the first charge is made)")
     subscription_id: int
     name: str
     amount: Decimal
@@ -146,32 +148,6 @@ class ImportReportOut(BaseModel):
     rows: list[ImportRowOut]
 
 
-class MailboxScanIn(BaseModel):
-    provider: Literal["gmail", "yahoo", "icloud", "aol"] = Field(examples=["gmail"])
-    email: str = Field(examples=["me@gmail.com"])
-    app_password: SecretStr = Field(description="An app password from your email provider. "
-                                                "Used for this scan only, never stored.")
-    days: int = Field(30, ge=1, le=90, description="How many days back to look")
-
-
-class GoogleStatusOut(BaseModel):
-    ready: bool = Field(description="Sign in with Google is set up on this server")
-    redirect_uri: str = Field(description="The address Google must be allowed to send people back to")
-
-
-class GoogleStartIn(BaseModel):
-    days: int = Field(30, ge=1, le=90, description="How many days back to look")
-
-
-class GoogleStartOut(BaseModel):
-    auth_url: str = Field(description="Open this in a sign-in browser (ASWebAuthenticationSession)")
-    callback_scheme: str = Field(description="Google's answer comes back to <scheme>://gmail?state=...")
-
-
-class GoogleFinishIn(BaseModel):
-    state: str = Field(max_length=200, description="The state from the app callback address")
-
-
 class EmailEvidenceOut(BaseModel):
     date: date
     sender: str
@@ -191,16 +167,41 @@ class ScanSuggestionOut(BaseModel):
     next_payment: date
     next_payment_estimated: bool
     category: str
-    kind: str = Field(description="receipt, upcoming, trial, price_change or cancelled (latest email)")
+    kind: str = Field(description="receipt, upcoming, started, trial, price_change or cancelled (latest email)")
     confidence: str
     note: str
     emails: list[EmailEvidenceOut]
+
+
+class SkippedSendersOut(BaseModel):
+    yours: list[str] = Field(description="senders you chose to skip")
+    built_in: list[str] = Field(description="always skipped: banks, ticket sellers, airlines and others")
+
+
+class SkippedSendersIn(BaseModel):
+    domains: list[str] = Field(max_length=200, description='domains or addresses, e.g. "lenscrafters.com"')
+
+
+class AiRejectedOut(BaseModel):
+    date: date
+    sender: str
+    subject: str
+    kind: str = Field(description="what the model thinks the email is, e.g. promotion or one_time_purchase")
+    reason: str
+
+
+class AiCheckOut(BaseModel):
+    model: str
+    checked: int = Field(description="emails the model answered (similar emails are asked about once)")
+    skipped: str = Field(description="why the check did not run or stopped early; empty when it finished")
+    rejected: list[AiRejectedOut] = Field(description="emails removed because they are not about a subscription")
 
 
 class ScanOut(BaseModel):
     emails_checked: int
     since: date
     suggestions: list[ScanSuggestionOut]
+    ai_check: AiCheckOut | None = Field(None, description="null when the AI check is switched off")
 
 
 class NotificationOut(BaseModel):

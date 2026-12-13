@@ -55,6 +55,9 @@ class User(Base):
     category_choices: Mapped[list[CategoryChoice]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True
     )
+    skipped_senders: Mapped[list[SkippedSender]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True
+    )
 
     @property
     def monthly_budget(self) -> Decimal | None:
@@ -82,6 +85,8 @@ class Subscription(Base):
     billing_cycle: Mapped[str] = mapped_column(String(10))
     category: Mapped[str] = mapped_column(String(40))
     next_payment: Mapped[date] = mapped_column(Date)
+    # Free trials: the day the trial ends and the first charge is made (None = not a trial)
+    trial_ends: Mapped[date | None] = mapped_column(Date, nullable=True, default=None)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
@@ -98,6 +103,10 @@ class Subscription(Base):
     @cost.setter
     def cost(self, value: Decimal) -> None:
         self.cost_cents = _to_cents(value)
+
+    def on_trial(self, today: date) -> bool:
+        """Still in its free trial (the first charge is today or later)."""
+        return self.trial_ends is not None and today <= self.trial_ends
 
     def set_name(self, name: str) -> None:
         """Always use this to change the name, so name_key stays in sync."""
@@ -149,6 +158,18 @@ class CategoryChoice(Base):
     name_key: Mapped[str] = mapped_column(String(60))       # lowercase subscription name
     category: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class SkippedSender(Base):
+    """A sender domain ("lenscrafters.com") this user never wants email scans to look at."""
+
+    __tablename__ = "skipped_senders"
+    __table_args__ = (UniqueConstraint("user_id", "domain", name="uq_skipped_sender"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    domain: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class ServiceLookup(Base):

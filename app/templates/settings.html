@@ -65,5 +65,38 @@
   </form>
   {% endif %}
   <p class="small muted spaced">{{ mail_mode }}</p>
+
+  <h2 id="skipped-senders" class="settings-section">Email scan: skipped senders</h2>
+  <p class="muted small">
+    Scans leave these senders out completely, so they don't take up room. Tick senders on a scan's results page,
+    or add one here.
+  </p>
+  {% if skipped_yours %}
+  <ul class="skipped-list">
+    {% for domain in skipped_yours %}
+    <li>
+      <span>{{ domain }}</span>
+      <form method="post" action="/settings/skipped-senders/remove">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+        <input type="hidden" name="domain" value="{{ domain }}">
+        <button type="submit" class="link-button" aria-label="Stop skipping {{ domain }}">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="small">You haven't skipped any senders yet.</p>
+  {% endif %}
+  <form method="post" action="/settings/skipped-senders" class="inline-fields">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label>Sender
+      <input name="domain" placeholder="lenscrafters.com" maxlength="120" autocomplete="off">
+    </label>
+    <button type="submit" class="button secondary">Skip this sender</button>
+  </form>
+  <details class="small spaced">
+    <summary>Always skipped ({{ skipped_built_in | length }} banks, ticket sellers, airlines and others)</summary>
+    <p class="muted">{{ skipped_built_in | join(", ") }}</p>
+  </details>
 </section>
 {% endblock %}

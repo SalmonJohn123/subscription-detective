@@ -142,7 +142,7 @@ def messages_from_files(files: list[tuple[str, bytes]]) -> list[MailMessage]:
         raise ValueError("Please choose at least one .eml or .mbox file.")
     if sum(len(data) for _, data in files) > MAX_UPLOAD_BYTES:
         raise ValueError(f"The files are too large together (limit {MAX_UPLOAD_BYTES // 1_000_000} MB). "
-                         "Export fewer emails, or scan your mailbox instead.")
+                         "Export fewer emails, or scan your Gmail instead.")
     raws: list[bytes] = []
     for name, data in files:
         if name.lower().endswith(".mbox") or data.startswith(b"From "):
@@ -162,20 +162,37 @@ def _rx(pattern: str) -> re.Pattern:
     return re.compile(pattern, re.I)
 
 
+# Traditional Chinese characters that appear in billing emails, mapped to simplified, so
+# one set of Chinese rules reads both ("您的高級方案即將延續" -> "您的高级方案即将延续").
+_TRADITIONAL = ("訂订閱阅會会員员續续費费帳账賬账單单試试據据將将動动價价漲涨調调銷销確确認认額额實实總总計计"
+                "個个們们時时間间過过達达終终結结開开啟启證证號号戶户錢钱幣币換换變变舊旧處处務务經经預预約约"
+                "應应這这為为於于與与從从後后還还進进當当現现發发劃划繳缴優优減减訊讯郵邮綁绑體体驗验級级")
+_TO_SIMPLIFIED = str.maketrans(_TRADITIONAL[0::2], _TRADITIONAL[1::2])
+
+
+def to_simplified(text: str) -> str:
+    return text.translate(_TO_SIMPLIFIED)
+
+
 SUBSCRIPTION_SIGNAL = _rx(
     r"subscri|membership|\bmember\b|premium|\bplan\b|renew|recurring|auto-?pay|billing|"
-    r"free trial|订阅|会员|续费|续订|自动扣款|连续包月")
+    r"free trial|订阅|会员|续费|续订|自动延续|自动扣款|连续包月")
 
 # Ordered: the first kind that matches wins
 KINDS = [
     ("cancelled", _rx(r"\b(has been|have been|was|is now|been|successfully) cancel+ed\b|cancellation (is |has been )?"
                       r"confirm|subscription (has )?ended|sorry to see you go|已取消|取消成功|退订成功")),
     ("price_change", _rx(r"price (change|increase|update)|(new|updated) (price|pricing)|prices? (is|are|will be) "
-                         r"(changing|going up|increasing)|涨价|价格调整")),
+                         r"(changing|going up|increasing)|涨价|价格调整|价格变更|调整价格")),
     ("trial", _rx(r"free trial|trial (period )?(ends|ending|will end|is ending|expires)|your trial|试用")),
     ("upcoming", _rx(r"(will|is going to|is set to) (auto[- ]?)?renew|upcoming (renewal|payment|charge|bill)|"
                      r"renews (on|soon|in)|renewal (reminder|notice)|(will|we'll|we will) (be )?charge|"
-                     r"即将续费|即将扣款|续费提醒|到期提醒")),
+                     r"即将续费|即将扣款|续费提醒|到期提醒|即将延续|自动延续|即将续订|自动续订")),
+    # A new subscription confirmed ("Your X Subscription is ready", "Thanks for subscribing")
+    ("started", _rx(r"subscription is (now )?(ready|active|confirmed|live)|(subscription|membership) (has )?"
+                    r"(started|begun|been activated|is now active)|thanks? (you )?for subscribing|you('re| are) "
+                    r"(now )?subscribed to|welcome to (your )?[\w+ ]{1,30}(premium|plus|pro|membership)\b|"
+                    r"订阅成功|开通成功|会员已开通|已成功开通|订阅已生效")),
     ("receipt", _rx(r"receipt|invoice|payment (received|confirm|successful|processed|was successful)|"
                     r"thank(s| you) for your (payment|purchase|subscription|order)|you('ve| have) been (charged|billed)|"
                     r"successfully (renewed|charged|paid)|has been renewed|billing statement|was successful|"
@@ -184,7 +201,7 @@ KINDS = [
 
 # Cheap first check on subject and sender only (used before downloading full emails)
 PREFILTER = _rx(r"subscri|membership|premium|plan\b|renew|trial|cancel|receipt|invoice|payment|charged|billing|"
-                r"\bbill\b|order|price|订阅|会员|续费|扣款|账单|支付|试用|取消")
+                r"\bbill\b|order|price|订阅|会员|续费|续订|延续|扣款|账单|支付|试用|取消")
 
 AMOUNT = re.compile(
     r"(?P<cur>US\$|USD ?|CA\$|A\$|\$|€|£|¥|￥|EUR ?|GBP ?|CNY ?|RMB ?)\s?(?P<num>\d{1,6}(?:,\d{3})*(?:\.\d{1,2})?)"
@@ -222,7 +239,7 @@ SENDER_DOMAINS = {
     "paramountplus.com": "Paramount+", "peacocktv.com": "Peacock", "crunchyroll.com": "Crunchyroll",
     "audible.com": "Audible", "tidal.com": "Tidal", "pandora.com": "Pandora", "deezer.com": "Deezer",
     "adobe.com": "Adobe Creative Cloud", "dropbox.com": "Dropbox", "openai.com": "ChatGPT Plus",
-    "anthropic.com": "Claude Pro", "github.com": "GitHub Copilot", "1password.com": "1Password",
+    "anthropic.com": "Claude Pro", "grok.com": "SuperGrok", "x.ai": "SuperGrok", "github.com": "GitHub Copilot", "1password.com": "1Password",
     "notion.so": "Notion", "canva.com": "Canva", "grammarly.com": "Grammarly", "zoom.us": "Zoom",
     "slack.com": "Slack", "evernote.com": "Evernote", "nordvpn.com": "NordVPN", "expressvpn.com": "ExpressVPN",
     "duolingo.com": "Duolingo", "coursera.org": "Coursera Plus", "masterclass.com": "MasterClass",
@@ -237,6 +254,18 @@ SENDER_DOMAINS = {
 }
 # These send receipts on behalf of other companies: the merchant name is in the email
 PAYMENT_PROCESSORS = {"paypal.com", "stripe.com", "squareup.com", "paddle.com", "fastspring.com", "gumroad.com"}
+
+# Senders that send lots of "payment" / "receipt" / "bill" emails but no subscriptions:
+# banks and cards (statements, payment alerts), money transfers, tickets, travel and
+# healthcare. Scans skip them; each user can add more (app/services/skipped_senders.py).
+NOT_SUBSCRIPTION_DOMAINS = frozenset({
+    "bankofamerica.com", "chase.com", "wellsfargo.com", "citi.com", "citibank.com",
+    "capitalone.com", "discover.com", "usbank.com", "pnc.com", "tdbank.com", "ally.com", "americanexpress.com",
+    "synchronybank.com", "venmo.com", "zellepay.com", "cash.app", "wise.com", "remitly.com",
+    "ticketmaster.com", "livenation.com", "stubhub.com", "seatgeek.com", "axs.com", "eventbrite.com",
+    "united.com", "delta.com", "aa.com", "southwest.com", "jetblue.com", "alaskaair.com", "expedia.com",
+    "booking.com", "airbnb.com", "hotels.com", "lenscrafters.com", "cvs.com", "walgreens.com",
+})
 
 DISPLAY_NAMES = {
     "youtube premium": "YouTube Premium", "youtube music": "YouTube Music", "youtube tv": "YouTube TV",
@@ -257,7 +286,7 @@ _GENERIC_SENDER_WORDS = _rx(r"\b(billing|team|support|no-?reply|do-?not-?reply|r
 class Finding:
     service: str
     known: bool                 # a service we recognise (by sender or by name)
-    kind: str                   # cancelled / price_change / trial / upcoming / receipt
+    kind: str                   # cancelled / price_change / trial / upcoming / started / receipt
     amount: Decimal | None
     currency: str
     cycle: str
@@ -391,20 +420,24 @@ def find_stated_date(text: str, sent: date) -> date | None:
     return None
 
 
-def detect(msg: MailMessage) -> Finding | None:
-    text = msg.subject + "\n" + msg.body[:6000]
+def detect(msg: MailMessage, kind: str | None = None) -> Finding | None:
+    """A Finding if the email is about a subscription. `kind` (from the AI check) skips the
+    kind rules for an email they missed."""
+    subject, body = to_simplified(msg.subject), to_simplified(msg.body[:6000])
+    text = subject + "\n" + body
+    trusted = kind is not None
     # The subject says best what an email is ("Your receipt"); the body is checked only if it doesn't
-    kind = next((name for name, pattern in KINDS if pattern.search(msg.subject)), None) \
+    kind = kind or next((name for name, pattern in KINDS if pattern.search(subject)), None) \
         or next((name for name, pattern in KINDS if pattern.search(text)), None)
     if kind is None:
         return None
     service, known = identify_service(msg)
     if not service:
         return None
-    if not known and not SUBSCRIPTION_SIGNAL.search(text):
+    if not known and not trusted and not SUBSCRIPTION_SIGNAL.search(text):
         return None                         # a one-off shop receipt, not a subscription
 
-    amount, currency, position, searched = find_amount(msg.subject, msg.body[:6000])
+    amount, currency, position, searched = find_amount(subject, body)
     cycle, guessed = find_cycle(searched, position)
     return Finding(service=service, known=known, kind=kind, amount=amount, currency=currency,
                    cycle=cycle, cycle_guessed=guessed, next_payment=find_stated_date(text, msg.date),
@@ -414,7 +447,7 @@ def detect(msg: MailMessage) -> Finding | None:
 def looks_relevant(subject: str, sender: str) -> bool:
     """Quick check on just the subject and sender, before downloading a whole email."""
     _, address = parseaddr(sender)
-    return registered_domain(address or sender) in SENDER_DOMAINS or bool(PREFILTER.search(subject))
+    return registered_domain(address or sender) in SENDER_DOMAINS or bool(PREFILTER.search(to_simplified(subject)))
 
 
 # ============================================================
@@ -436,14 +469,18 @@ class Candidate:
 
 def _confidence(known: bool, amount, stated_date, kind: str, count: int) -> str:
     score = 2 * known + 2 * (amount is not None and amount > 0) + (stated_date is not None) \
-        + (kind in ("receipt", "upcoming")) + (count > 1)
+        + (kind in ("receipt", "upcoming", "started")) + (count > 1)
     return "high" if score >= 5 else "medium" if score >= 3 else "low"
 
 
-def scan(messages: list[MailMessage], today: date, days: int = 30) -> list[Candidate]:
-    """Suggestions from the emails of the last `days` days, one per service."""
+def scan(messages: list[MailMessage], today: date, days: int = 30,
+         kinds: dict[int, str] | None = None) -> list[Candidate]:
+    """Suggestions from the emails of the last `days` days, one per service. `kinds` gives
+    the kind of emails the rules missed but the AI check recognised (by id of the email)."""
     since = today - timedelta(days=days)
-    findings = [f for f in (detect(m) for m in messages if since <= m.date <= today + timedelta(days=1)) if f]
+    kinds = kinds or {}
+    findings = [f for f in (detect(m, kinds.get(id(m))) for m in messages
+                            if since <= m.date <= today + timedelta(days=1)) if f]
 
     groups: dict[str, list[Finding]] = {}
     for finding in findings:

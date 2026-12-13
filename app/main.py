@@ -29,8 +29,10 @@ from app.deps import LoginRequired, login_redirect_url
 from app.models import User
 from app.services import gmail_api
 from app.services import notifications as reminder_service
+from app.services.ai_check import make_checker
 from app.services.category_lookup import wikidata_description
-from app.services.mailbox import ScanThrottle
+from app.services.throttle import ScanThrottle
+from app.services.scan_jobs import ScanJobs
 from app.services.mailer import make_mailer
 from app.web import (auth_pages, insight_pages, notification_pages, pages, scan_pages, subscription_pages,
                      transfer_pages)
@@ -89,12 +91,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.today = date.today          # tests swap this to pretend it is another day
-    app.state.scan_throttle = ScanThrottle()   # limits mailbox sign-ins per user
+    app.state.scan_throttle = ScanThrottle()   # limits Gmail scans per user
+    app.state.scan_jobs = ScanJobs()           # Google scans running in the background (memory only)
     app.state.google_app_signins = gmail_api.AppSignIns()   # Google sign-ins started in the iPhone app
     app.state.mailer = make_mailer(settings)   # sends (or saves) reminder emails
     # Looks unknown service names up on Wikidata to suggest a category (None = switched off)
     app.state.category_lookup = wikidata_description if settings.category_lookup else None
     app.state.lookup_throttle = ScanThrottle(limit=30, window=600)
+    # Small local AI model that double-checks email scan results (None = switched off)
+    app.state.ai_checker = make_checker(settings.ollama_url, settings.ollama_model)
 
     # Signed session cookie: remembers who is logged in. The cookie is signed with
     # the secret key, so users can read it but cannot change it (e.g. to another user_id).

@@ -26,6 +26,16 @@ def test_parse_date_invalid(text):
     ("$1,200", Decimal("1200.00")),
     (5, Decimal("5.00")),
     ("0.99", Decimal("0.99")),
+    # A decimal comma, as written in much of the world (and saved by Excel there)
+    ("15,49", Decimal("15.49")),
+    ("0,99", Decimal("0.99")),
+    ("9,5", Decimal("9.50")),
+    ("$ 15,49", Decimal("15.49")),
+    ("1.299,50", Decimal("1299.50")),
+    # A comma grouping thousands stays a thousands separator
+    ("1,299", Decimal("1299.00")),
+    ("1,299.50", Decimal("1299.50")),
+    ("99,999", Decimal("99999.00")),
 ])
 def test_parse_cost_valid(value, expected):
     assert parse_cost(value) == expected

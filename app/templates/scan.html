@@ -13,82 +13,32 @@
 
 <div class="grid-2">
   <section class="card">
-    <h2>Scan your inbox</h2>
+    <h2>Scan your Gmail</h2>
     {% if google_ready %}
     <form method="post" action="/scan/google/start" class="form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
       <p class="small muted">
         <strong>Gmail:</strong> sign in with Google and allow read-only access. No password needed.
       </p>
-      <div class="inline-fields">
-        <label>Look back
-          <select name="days">
-            {% for d in day_choices %}<option value="{{ d }}" {% if d == days %}selected{% endif %}>{{ d }} days</option>{% endfor %}
-          </select>
-        </label>
-        <button type="submit" class="button">Sign in with Google</button>
-      </div>
-      <small class="muted">Gmail limits how fast apps may read email, so this can take a minute or two.</small>
+      <button type="submit" class="button">Sign in with Google</button>
+      <small class="muted">Reads the last year of your email, thoroughly. Gmail limits how fast apps may read
+        email, so this takes about 7 minutes; a page shows how far it is.</small>
     </form>
-    <p class="or-divider"><span>or use an app password</span></p>
+    {% else %}
+    <p class="muted">
+      Sign in with Google is not set up yet. Put the OAuth client file from Google Cloud in
+      <code>instance/google_client.json</code> (see the README).
+    </p>
     {% endif %}
-    <form method="post" action="/scan/mailbox" class="form" autocomplete="off">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-      <label>Email provider
-        <select name="provider" id="scan-provider">
-          {% for key, p in providers.items() %}
-          <option value="{{ key }}" data-help="{{ p.app_password_help }}" {% if key == provider %}selected{% endif %}>{{ p.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label>Email address
-        <input name="email" type="email" value="{{ email }}" required autocomplete="email" placeholder="you@gmail.com">
-      </label>
-      <label>App password
-        <input name="app_password" type="password" required autocomplete="off" spellcheck="false">
-        <small class="muted">
-          Not your normal password: an app password is a separate code you create for one app and
-          can delete any time. <a id="app-password-help" href="{{ providers[provider].app_password_help }}"
-          target="_blank" rel="noopener noreferrer">Create one</a>.
-        </small>
-      </label>
-      <label>Look back
-        <select name="days">
-          {% for d in day_choices %}<option value="{{ d }}" {% if d == days %}selected{% endif %}>{{ d }} days</option>{% endfor %}
-        </select>
-      </label>
-      <button type="submit" class="button">Scan inbox</button>
-      <small class="muted">Scanning can take up to a minute.</small>
-    </form>
   </section>
 
   <section class="card">
-    <h2>Or upload emails</h2>
-    <p class="muted small">
-      Save receipts as <strong>.eml</strong> files (drag them out of Apple Mail or Outlook, or
-      "Download message" in Gmail), or upload an <strong>.mbox</strong> export such as Google Takeout.
-      Up to 25 MB.
-    </p>
-    <form method="post" action="/scan/upload" enctype="multipart/form-data" class="form">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-      <label>Email files
-        <input type="file" name="files" accept=".eml,.mbox,message/rfc822" multiple required>
-      </label>
-      <label>Look back
-        <select name="days">
-          {% for d in day_choices %}<option value="{{ d }}" {% if d == days %}selected{% endif %}>{{ d }} days</option>{% endfor %}
-        </select>
-      </label>
-      <button type="submit" class="button secondary">Scan files</button>
-    </form>
-
-    <h2 class="spaced">Your privacy</h2>
+    <h2>Your privacy</h2>
     <ul class="small hints">
-      <li>Your app password is used for this one scan and never saved.</li>
-      {% if google_ready %}<li>With Google sign-in, access is read-only and is withdrawn right after the scan.</li>{% endif %}
-      <li>Your inbox is opened read-only: nothing is changed or marked as read.</li>
+      <li>Access is read-only and is withdrawn right after the scan. No password is asked for.</li>
+      <li>Nothing in your Gmail is changed or marked as read.</li>
       <li>Emails are read in memory and thrown away; only what you choose to add is saved.</li>
-      <li>Outlook.com needs a Microsoft sign-in instead of an app password; that is planned for later.</li>
+      <li>Only Gmail for now; Outlook and other email providers are planned for later.</li>
     </ul>
   </section>
 </div>

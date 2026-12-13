@@ -55,6 +55,20 @@ class Settings:
     # Look up unknown service names on Wikidata to suggest a category (only the
     # name is sent). Off by default so tests never use the network.
     category_lookup: bool = False
+    # Email scan "AI check": a small model in Ollama double-checks what the rules
+    # found. None = off (tests). The default address is this computer, so emails
+    # never leave it.
+    ollama_url: str | None = None
+    ollama_model: str = "qwen3:4b"
+
+
+def _ollama_url(value: str | None) -> str | None:
+    value = (value or "http://127.0.0.1:11434").strip().rstrip("/")
+    if value.lower() in ("0", "off", "no", "false", "none"):
+        return None
+    if not value.startswith(("http://", "https://")):
+        raise ValueError("SD_OLLAMA_URL must start with http:// or https://")
+    return value
 
 
 def load_settings() -> Settings:
@@ -72,4 +86,6 @@ def load_settings() -> Settings:
         base_url=(os.environ.get("SD_BASE_URL") or "http://127.0.0.1:8000").rstrip("/"),
         reminder_interval_minutes=int(os.environ.get("SD_REMINDER_INTERVAL_MINUTES") or 60),
         category_lookup=(os.environ.get("SD_CATEGORY_LOOKUP") or "on").strip().lower() not in ("0", "off", "no", "false"),
+        ollama_url=_ollama_url(os.environ.get("SD_OLLAMA_URL")),
+        ollama_model=(os.environ.get("SD_OLLAMA_MODEL") or "qwen3:4b").strip(),
     )

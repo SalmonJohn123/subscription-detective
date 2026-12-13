@@ -148,6 +148,17 @@ class ImportReportOut(BaseModel):
     rows: list[ImportRowOut]
 
 
+class GoogleStatusOut(BaseModel):
+    ready: bool = Field(description="Sign in with Google is set up on this server")
+    redirect_uri: str = Field(description="The address Google must be allowed to send people back to")
+
+
+class GoogleStartOut(BaseModel):
+    auth_url: str = Field(description="Open this in a sign-in sheet (ASWebAuthenticationSession)")
+    callback_scheme: str = Field(description="After Google, the sheet is sent to <scheme>://gmail?state=...; "
+                                             "then follow the scan with GET /api/scan/status")
+
+
 class EmailEvidenceOut(BaseModel):
     date: date
     sender: str
@@ -202,6 +213,16 @@ class ScanOut(BaseModel):
     since: date
     suggestions: list[ScanSuggestionOut]
     ai_check: AiCheckOut | None = Field(None, description="null when the AI check is switched off")
+
+
+class ScanStatusOut(BaseModel):
+    state: str = Field(description="none (no scan), running, done or failed")
+    stage: str = Field("", description="what a running scan is doing now")
+    done: int = 0
+    total: int = Field(0, description="0 when the stage has no count")
+    seconds: int = Field(0, description="how long the scan has been running")
+    error: str = Field("", description="why it failed")
+    result: ScanOut | None = Field(None, description="the suggestions, once done")
 
 
 class NotificationOut(BaseModel):

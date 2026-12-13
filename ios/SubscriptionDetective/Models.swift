@@ -23,6 +23,7 @@ struct Subscription: Decodable, Identifiable {
     let id: Int; let name: String; let cost: Money; let billingCycle: String
     let category: String; let nextPayment: String; let notes: String?
     let monthlyCost: Money; let annualCost: Money
+    var trialEnds: String? = nil         // a free trial: the day it ends and the first charge
 }
 struct Payment: Decodable, Identifiable {
     let date: String; let subscriptionId: Int; let name: String; let amount: Money
@@ -75,7 +76,29 @@ struct ScanSuggestion: Decodable, Identifiable {
 }
 struct GoogleStatus: Decodable { let ready: Bool; let redirectUri: String }
 struct GoogleStart: Decodable { let authUrl: URL; let callbackScheme: String }
-struct ScanResult: Decodable { let emailsChecked: Int; let since: String; let suggestions: [ScanSuggestion] }
+struct AiRejected: Decodable { let date: String; let sender: String; let subject: String; let kind: String; let reason: String }
+struct AiCheck: Decodable { let model: String; let checked: Int; let skipped: String; let rejected: [AiRejected] }
+struct ScanResult: Decodable {
+    let emailsChecked: Int; let since: String; let suggestions: [ScanSuggestion]
+    var aiCheck: AiCheck? = nil          // null when the server's AI check is off
+}
+/// GET /api/scan/status: the background Gmail scan
+struct ScanStatus: Decodable {
+    let state: String                    // none, running, done or failed
+    var stage = ""; var done = 0; var total = 0; var seconds = 0
+    var error = ""; var result: ScanResult?
+    private enum CodingKeys: String, CodingKey { case state, stage, done, total, seconds, error, result }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(String.self, forKey: .state)
+        stage = try c.decodeIfPresent(String.self, forKey: .stage) ?? ""
+        done = try c.decodeIfPresent(Int.self, forKey: .done) ?? 0
+        total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+        seconds = try c.decodeIfPresent(Int.self, forKey: .seconds) ?? 0
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+        result = try c.decodeIfPresent(ScanResult.self, forKey: .result)
+    }
+}
 struct CancelDestination: Decodable { let url: URL; let official: Bool }
 struct CategoryCandidate: Decodable, Hashable { let service: String; let category: String }
 struct CategorySuggestion: Decodable {

@@ -235,48 +235,37 @@ def load_client(path: Path | None) -> GoogleClient | None:
 class AppSignIns:
     """Google sign-ins started from the iPhone app.
 
-    The app shows Google's page in a separate sign-in browser that has no session
-    cookie, so the web flow (which keeps the state in the session) cannot be used.
-    Instead the state is kept here, tied to the user who started it:
-    start -> Google -> /scan/google/callback stores the one-time code -> back to the
-    app -> the app (signed in as the same user) finishes the scan with the state."""
+    The app shows Google's page in a system sign-in sheet that has no session cookie, so
+    the web flow (which keeps the state in the session) cannot be used. Instead each state
+    is kept here with the user who started it: start -> Google -> /scan/google/callback
+    claims it (once, within TTL_SECONDS) and starts that user's background scan -> back to
+    the app, which follows the scan with GET /api/scan/status."""
 
     TTL_SECONDS = 600
 
     def __init__(self):
-        self._pending: dict[str, dict] = {}
+        self._pending: dict[str, tuple[int, float]] = {}
         self._lock = threading.Lock()
 
     def _prune(self, now: float) -> None:
-        for state in [k for k, v in self._pending.items() if now - v["created"] > self.TTL_SECONDS]:
+        for state in [k for k, (_, created) in self._pending.items() if now - created > self.TTL_SECONDS]:
             del self._pending[state]
 
-    def start(self, user_id: int, days: int) -> str:
+    def start(self, user_id: int) -> str:
         state = "app-" + secrets.token_urlsafe(24)
         with self._lock:
             now = time.monotonic()
             self._prune(now)
-            self._pending[state] = {"user_id": user_id, "days": days, "created": now, "code": "", "error": ""}
+            self._pending[state] = (user_id, now)
         return state
 
-    def receive(self, state: str, code: str, error: str) -> bool:
-        """Google came back. True if `state` belongs to a sign-in started in the app."""
+    def claim(self, state: str) -> int | None:
+        """Google came back: the user who started this sign-in in the app, or None
+        (not an app sign-in, already used, or expired)."""
         with self._lock:
             self._prune(time.monotonic())
-            pending = self._pending.get(state)
-            if pending is None or pending["code"] or pending["error"]:
-                return False
-            pending["code"], pending["error"] = code, error or ("" if code else "no_code")
-            return True
-
-    def take(self, state: str, user_id: int) -> dict | None:
-        """The finished sign-in, once, and only for the user who started it."""
-        with self._lock:
-            self._prune(time.monotonic())
-            pending = self._pending.get(state)
-            if pending is None or pending["user_id"] != user_id or not (pending["code"] or pending["error"]):
-                return None
-            return self._pending.pop(state)
+            pending = self._pending.pop(state, None)
+        return pending[0] if pending else None
 
 
 def authorization_url(client: GoogleClient, redirect_uri: str, state: str) -> str:

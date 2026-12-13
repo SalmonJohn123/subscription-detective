@@ -2,25 +2,21 @@ import AuthenticationServices
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Inbox detective: Sign in with Google (read-only Gmail), then the server reads the last year of
+/// email in the background (about 7 minutes) while this screen shows how far it is.
+/// The scan keeps going on the server if this screen is closed; opening it again picks it up.
 struct ScanView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var provider = "gmail"
-    @State private var email = ""
-    @State private var password = ""
-    @State private var days = 30
-    @State private var busy = false
-    @State private var importing = false
-    @State private var result: ScanResult?
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @State private var google: GoogleStatus?
+    @State private var status: ScanStatus?
+    @State private var signingIn = false
     @State private var error: String?
     @State private var editing: ScanSuggestion?
     @State private var added = Set<String>()
-    @State private var google: GoogleStatus?
-    @State private var useAppPassword = false
-    @State private var waitingForGoogle = false
-    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-    /// Gmail with Sign in with Google (read-only Gmail API) instead of an app password
-    private var gmailSignIn: Bool { provider == "gmail" && google?.ready == true && !useAppPassword }
+    private var running: Bool { status?.state == "running" }
+    private var result: ScanResult? { status?.result }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -30,87 +26,94 @@ struct ScanView: View {
                         Text("Find the forgotten ones.").font(.system(size: 30, weight: .semibold, design: .rounded)).tracking(-1)
                         Text("Turn receipts and renewal emails into a clearer picture of your subscriptions.").font(.subheadline).foregroundStyle(Palette.muted)
                     }
-                    VStack(spacing: 16) {
-                        Picker("Email provider", selection: $provider) { Text("Gmail").tag("gmail"); Text("Yahoo").tag("yahoo"); Text("iCloud").tag("icloud"); Text("AOL").tag("aol") }.pickerStyle(.segmented)
-                        if gmailSignIn {
-                            Picker("Look back", selection: $days) { ForEach([7, 30, 60, 90], id: \.self) { Text("Last \($0) days").tag($0) } }
-                            Text("Sign in with Google and allow read-only access. No password needed: access is withdrawn right after the scan, and only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
-                            Button { connectGmail() } label: { HStack { if busy { ProgressView() } else { Image(systemName: "envelope.badge.shield.half.filled") }; Text(waitingForGoogle ? "Waiting for Google…" : busy ? "Scanning your Gmail…" : "Connect Gmail") } }
-                                .buttonStyle(PrimaryButton()).disabled(busy).accessibilityIdentifier("connectGmail")
-                            Button("Use an app password instead") { useAppPassword = true }.font(.caption).foregroundStyle(Palette.muted)
-                        } else {
-                            TextField("Email address", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            Divider()
-                            SecureField("App password", text: $password).textContentType(.password)
-                            Picker("Look back", selection: $days) { ForEach([7, 30, 60, 90], id: \.self) { Text("Last \($0) days").tag($0) } }
-                            Text("Use a provider-generated app password. Your inbox is read-only; the password is used once and is not saved. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
-                            Button { scanMailbox() } label: { HStack { if busy { ProgressView() }; Text(busy ? "Scanning your emails…" : "Scan inbox") } }.buttonStyle(PrimaryButton()).disabled(busy || email.isEmpty || password.isEmpty)
-                            if provider == "gmail" && google?.ready == true { Button("Connect Gmail with Google instead") { useAppPassword = false }.font(.caption).foregroundStyle(Palette.muted) }
-                            if provider == "gmail" && google?.ready == false { Text("Connect Gmail (Sign in with Google) isn't set up on your server yet: it needs instance/google_client.json. See the README.").font(.caption).foregroundStyle(Palette.muted) }
-                        }
-                    }.card().disabled(busy)
-                    Button { importing = true } label: { Label("Scan .eml or .mbox files", systemImage: "doc.badge.magnifyingglass") }.frame(maxWidth: .infinity).padding(16).background(Palette.sage, in: RoundedRectangle(cornerRadius: 18)).disabled(busy)
-                    if busy { Text("Large inbox scans can take a minute or two.").font(.caption).foregroundStyle(Palette.muted) }
+                    if running, let status { progressCard(status) } else { connectCard }
                     if let error { ErrorMessage(text: error) }
-                    if let result {
-                        SectionTitle(title: "What we found", caption: "\(result.emailsChecked) EMAILS CHECKED")
-                        if result.suggestions.isEmpty { EmptyCard(icon: "envelope.open", title: "No subscriptions found", message: "Try a longer date range or another mailbox export.") }
-                        ForEach(result.suggestions) { suggestion in
-                            VStack(alignment: .leading, spacing: 14) {
-                                HStack { BrandIcon(name: suggestion.name); VStack(alignment: .leading, spacing: 5) { Text(suggestion.name).font(.headline); Text("\(suggestion.currency) \(suggestion.cost?.raw ?? "Unknown amount") · \(suggestion.billingCycle)").font(.caption).foregroundStyle(Palette.muted) }; Spacer() }
-                                Text("\(suggestion.status.uppercased()) · \(suggestion.confidence.uppercased()) CONFIDENCE").font(.system(size: 9, weight: .semibold)).tracking(0.8)
-                                if !suggestion.note.isEmpty { Text(suggestion.note).font(.caption).foregroundStyle(Palette.muted) }
-                                DisclosureGroup("Email evidence") { ForEach(Array(suggestion.emails.enumerated()), id: \.offset) { _, mail in EmailEvidenceRow(mail: mail) { error = $0 } } }.font(.caption)
-                                if suggestion.status == "new" {
-                                    Button(added.contains(suggestion.id) ? "Added to your plans" : "Review & add") { editing = suggestion }.buttonStyle(PrimaryButton()).disabled(added.contains(suggestion.id))
-                                } else if suggestion.status == "tracked" { Text("Already tracked — review changes in your Plans tab.").font(.caption).foregroundStyle(Palette.muted) }
-                            }.card()
-                        }
-                    }
+                    if let result { resultsSection(result) }
                 }.padding(24)
             }.screenBackground().navigationTitle("Inbox detective").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { password = ""; dismiss() }.disabled(busy) } }.interactiveDismissDisabled(busy)
-                .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: true) { selection in
-                    do {
-                        let urls = try selection.get()
-                        let files = try loadUploads(urls, extensions: ["eml", "mbox"], maxBytes: 25_000_000)
-                        busy = true; error = nil
-                        Task { do { result = try await store.api.request("/api/scan/upload?days=\(days)", method: "POST", upload: files, field: "files"); added = [] } catch { self.error = error.localizedDescription }; busy = false }
-                    } catch { self.error = error.localizedDescription }
-                }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(signingIn) } }
+                .interactiveDismissDisabled(signingIn)
                 .sheet(item: $editing) { suggestion in SubscriptionEditor(suggestion: suggestion, onSaved: { added.insert(suggestion.id) }) }
-                .task { google = try? await store.api.request("/api/scan/google") }
+                .task {
+                    google = try? await store.api.request("/api/scan/google")
+                    await refreshStatus()
+                }
+                .task(id: running) {
+                    // Follow a running scan; the server keeps it going even if this screen closes
+                    while running && !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(2))
+                        if !Task.isCancelled { await refreshStatus() }
+                    }
+                }
         }
     }
-    /// Google's page opens in a sign-in browser; Google sends it back to the server, which hands
-    /// back to the app (subscriptiondetective://gmail?state=…). The server then reads Gmail.
+    private var connectCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Gmail", systemImage: "envelope.badge.shield.half.filled").font(.headline)
+            if google?.ready == false {
+                Text("Connect Gmail (Sign in with Google) isn't set up on your server yet: it needs instance/google_client.json. See the README.").font(.caption).foregroundStyle(Palette.muted)
+            } else {
+                Text("Sign in with Google and allow read-only access. The server reads the last year of your email (about 7 minutes), then withdraws the access. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
+                Button { connectGmail() } label: {
+                    HStack { if signingIn { ProgressView() }; Text(signingIn ? "Waiting for Google…" : (result == nil ? "Connect Gmail" : "Scan again")) }
+                }.buttonStyle(PrimaryButton()).disabled(signingIn || google == nil).accessibilityIdentifier("connectGmail")
+            }
+        }.card()
+    }
+    private func progressCard(_ status: ScanStatus) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text(status.stage.isEmpty ? "Starting" : status.stage).font(.headline); Spacer()
+                if status.total > 0 { Text("\(status.done) of \(status.total)").font(.caption.monospacedDigit()).foregroundStyle(Palette.muted) } }
+            if status.total > 0 { ProgressView(value: Double(min(status.done, status.total)), total: Double(status.total)) } else { ProgressView().frame(maxWidth: .infinity) }
+            Text("Reading the last year of your email (about 7 minutes). Running for \(status.seconds / 60) min \(status.seconds % 60) s. Gmail limits how fast an app may read email, so most of the time is spent waiting. You can close this screen: the scan keeps going.").font(.caption).foregroundStyle(Palette.muted)
+        }.card().accessibilityElement(children: .combine).accessibilityIdentifier("scanProgress")
+    }
+    @ViewBuilder private func resultsSection(_ result: ScanResult) -> some View {
+        SectionTitle(title: "What we found", caption: "\(result.emailsChecked) EMAILS CHECKED")
+        if let ai = result.aiCheck {
+            Text(ai.skipped.isEmpty ? "AI check (\(ai.model)) looked at \(ai.checked) emails and removed \(ai.rejected.count) that were not about a subscription." : ai.skipped)
+                .font(.caption).foregroundStyle(Palette.muted)
+        }
+        if result.suggestions.isEmpty { EmptyCard(icon: "envelope.open", title: "No subscriptions found", message: "Nothing in the last year looked like a subscription email.") }
+        ForEach(result.suggestions) { suggestion in
+            VStack(alignment: .leading, spacing: 14) {
+                HStack { BrandIcon(name: suggestion.name); VStack(alignment: .leading, spacing: 5) { Text(suggestion.name).font(.headline); Text("\(suggestion.currency) \(suggestion.cost?.raw ?? "Unknown amount") · \(suggestion.billingCycle)").font(.caption).foregroundStyle(Palette.muted) }; Spacer() }
+                Text("\(suggestion.status.uppercased()) · \(suggestion.confidence.uppercased()) CONFIDENCE").font(.system(size: 9, weight: .semibold)).tracking(0.8)
+                if !suggestion.note.isEmpty { Text(suggestion.note).font(.caption).foregroundStyle(Palette.muted) }
+                DisclosureGroup("Email evidence") { ForEach(Array(suggestion.emails.enumerated()), id: \.offset) { _, mail in EmailEvidenceRow(mail: mail) { error = $0 } } }.font(.caption)
+                if suggestion.status == "new" {
+                    Button(added.contains(suggestion.id) ? "Added to your plans" : "Review & add") { editing = suggestion }.buttonStyle(PrimaryButton()).disabled(added.contains(suggestion.id))
+                } else if suggestion.status == "tracked" { Text("Already tracked — review changes in your Plans tab.").font(.caption).foregroundStyle(Palette.muted) }
+            }.card()
+        }
+    }
+    func refreshStatus() async {
+        do {
+            let latest: ScanStatus = try await store.api.request("/api/scan/status")
+            status = latest
+            if latest.state == "failed" { error = latest.error } else if latest.state != "none" { error = nil }
+        } catch {
+            if (error as? APIError)?.status == 401 { store.handle(error) }
+        }
+    }
+    /// Google's page opens in a sign-in sheet; Google sends it to the server, which starts the scan
+    /// and hands back to the app (subscriptiondetective://gmail). Then this screen follows the scan.
     func connectGmail() {
-        busy = true; error = nil
+        signingIn = true; error = nil
         Task {
-            defer { busy = false; waitingForGoogle = false }
+            defer { signingIn = false }
             do {
-                let start: GoogleStart = try await store.api.request("/api/scan/google/start", method: "POST", body: ["days": days])
-                waitingForGoogle = true
-                let callback = try await webAuthenticationSession.authenticate(using: start.authUrl, callbackURLScheme: start.callbackScheme, preferredBrowserSession: .shared)
-                waitingForGoogle = false
-                guard let state = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value else {
-                    throw APIError(status: 0, message: "Google sign-in did not finish. Please try again.")
-                }
-                result = try await store.api.request("/api/scan/google/finish", method: "POST", body: ["state": state], timeout: 150); added = []
+                let start: GoogleStart = try await store.api.request("/api/scan/google/start", method: "POST")
+                _ = try await webAuthenticationSession.authenticate(using: start.authUrl, callbackURLScheme: start.callbackScheme, preferredBrowserSession: .shared)
+                added = []
+                await refreshStatus()
             } catch let failure as ASWebAuthenticationSessionError where failure.code == .canceledLogin {
-                // closed the Google page: nothing to report
+                // closed the Google page: nothing was started
             } catch {
+                if (error as? APIError)?.status == 409 { await refreshStatus(); return }   // a scan is already running
                 self.error = error.localizedDescription
                 if (error as? APIError)?.status == 401 { store.handle(error) }
             }
-        }
-    }
-    func scanMailbox() {
-        busy = true; error = nil; let oneUsePassword = password; password = ""
-        Task {
-            do { result = try await store.api.request("/api/scan/mailbox", method: "POST", body: ["provider": provider, "email": email, "app_password": oneUsePassword, "days": days], timeout: 150); added = [] }
-            catch { self.error = error.localizedDescription; if (error as? APIError)?.status == 401 { store.handle(error) } }
-            busy = false
         }
     }
 }

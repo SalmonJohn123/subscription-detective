@@ -92,7 +92,7 @@ struct NotificationsView: View {
                     ForEach(store.notices.notifications) { item in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack { BrandIcon(name: item.name); VStack(alignment: .leading, spacing: 5) { Text(item.name).font(.headline); Text("\(item.amount.formatted) · \(Dates.short(item.dueDate))").font(.caption).foregroundStyle(Palette.muted) }; Spacer(); if item.unread { Circle().fill(Palette.ink).frame(width: 7, height: 7) } }
-                            Text(item.kind == "big" ? "A bigger renewal is on the horizon." : (item.daysLeft == 0 ? "Renews today." : "Renews in \(item.daysLeft) days.")).font(.subheadline)
+                            Text(item.kind == "trial" ? (item.daysLeft == 0 ? "Free trial ends today: the first charge is due." : "Free trial ends in \(item.daysLeft) days.") : item.kind == "big" ? "A bigger renewal is on the horizon." : (item.daysLeft == 0 ? "Renews today." : "Renews in \(item.daysLeft) days.")).font(.subheadline)
                             if let sub = store.subscriptions.first(where: { $0.id == item.subscriptionId }) { NavigationLink("Review subscription") { SubscriptionDetailView(subscription: sub) }.font(.caption.weight(.medium)) }
                         }.card(item.unread ? Palette.sage : .white)
                     }

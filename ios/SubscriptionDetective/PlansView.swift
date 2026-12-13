@@ -99,6 +99,7 @@ struct SubscriptionEditor: View {
     @State private var category = ""
     @State private var date = Date()
     @State private var notes = ""
+    @State private var trial = false
     @State private var busy = false
     @State private var error: String?
     @State private var categoryHint: CategorySuggestion?
@@ -111,7 +112,8 @@ struct SubscriptionEditor: View {
                     TextField("Service name", text: $name).autocorrectionDisabled().accessibilityIdentifier("serviceName")
                     HStack { Text("USD").foregroundStyle(Palette.muted); TextField("Amount", text: $cost).keyboardType(.decimalPad).accessibilityIdentifier("planAmount") }
                     Picker("Billing cycle", selection: $cycle) { ForEach(["weekly", "monthly", "quarterly", "yearly"], id: \.self) { Text($0.capitalized).tag($0) } }
-                    DatePicker(subscription == nil ? "Next payment" : "Billing anchor date", selection: $date, displayedComponents: .date)
+                    Toggle("This is a free trial", isOn: $trial).accessibilityIdentifier("freeTrial")
+                    DatePicker(trial ? "Trial ends (first charge)" : (subscription == nil ? "Next payment" : "Billing anchor date"), selection: $date, displayedComponents: .date)
                 }
                 Section {
                     Picker("Category", selection: $category) {
@@ -141,6 +143,7 @@ struct SubscriptionEditor: View {
                     category = subscription?.category ?? suggestion?.category ?? ""
                     date = (subscription?.nextPayment ?? suggestion?.nextPayment).map(Dates.parse) ?? Date()
                     notes = subscription?.notes ?? suggestion?.note ?? ""
+                    trial = subscription.map { $0.trialEnds != nil } ?? (suggestion?.kind == "trial")
                 }
                 .task(id: name) {
                     categoryHint = nil; lookingUpOnline = false
@@ -187,7 +190,7 @@ struct SubscriptionEditor: View {
     }
     func save() {
         busy = true; error = nil
-        let values: [String: Any] = ["name": name, "cost": cost, "billing_cycle": cycle, "category": category, "next_payment": Dates.key(date), "notes": notes]
+        let values: [String: Any] = ["name": name, "cost": cost, "billing_cycle": cycle, "category": category, "next_payment": Dates.key(date), "notes": notes, "trial": trial]
         Task {
             do { try await store.save(id: subscription?.id, values: values); onSaved?(); dismiss() }
             catch { self.error = error.localizedDescription; if (error as? APIError)?.status == 401 { store.handle(error) } }

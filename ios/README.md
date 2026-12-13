@@ -55,7 +55,7 @@ This account contains fictional plans and is strictly for local preview. The see
 | Plans | Search, category filters, sorting, add/edit/delete, details, provider management link |
 | Calendar | Month navigation, per-day filtering, scheduled payments, direct Apple Calendar sync, `.ics` sharing |
 | Insights | Category donut chart, 12-month cash-flow bars, budget line, accessible data table |
-| Inbox detective | Connect Gmail (Sign in with Google, read-only Gmail API), IMAP app-password scan, `.eml`/`.mbox` document upload, evidence review with links to each email, individual confirmation before saving |
+| Inbox detective | Connect Gmail (Sign in with Google, read-only Gmail API); the server reads the last year in the background (about 7 minutes) while the app shows progress, AI check summary, evidence with links to each email, individual confirmation before saving (scanned free trials are added as trials) |
 | Notifications | Unread count, upcoming reminders, mark all read, subscription detail links |
 | Settings | Budget, email/reminder preferences, test email, CSV import preview/confirmation/export, sign out |
 
@@ -137,6 +137,8 @@ The **Connect Gmail** button appears when the backend has Sign in with Google se
 (`instance/google_client.json`, see the main README). The app uses the same OAuth
 client and redirect URI as the web version (`http://127.0.0.1:8000/scan/google/callback`),
 so nothing extra is needed in Google Cloud for the simulator. Google's page opens in
-a system sign-in sheet; afterwards the backend reads Gmail read-only and withdraws
-the access. For a physical iPhone, the backend's HTTPS address must also be added
+a system sign-in sheet; afterwards the backend starts the same background scan as the
+web page (GET /api/scan/status reports its progress and, when done, the suggestions),
+reads Gmail read-only and withdraws the access. The scan keeps going if the app's
+screen is closed; opening Inbox detective again picks it up. For a physical iPhone, the backend's HTTPS address must also be added
 as an authorized redirect URI (`https://<your server>/scan/google/callback`).

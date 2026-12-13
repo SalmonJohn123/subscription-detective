@@ -33,5 +33,19 @@ final class ContractTests: XCTestCase {
         let old = try client.decoder.decode(EmailEvidence.self, from: Data(#"{"date":"2026-11-15","sender":"Netflix","subject":"Your receipt","link":null}"#.utf8))
         XCTAssertNil(old.link); XCTAssertNil(old.mailAppLink)
     }
+    @MainActor func testScanStatusContract() throws {
+        let client = APIClient(address: APIClient.defaultAddress)
+        let running = try client.decoder.decode(ScanStatus.self, from: Data(#"{"state":"running","stage":"Downloading emails","done":12,"total":300,"seconds":95,"error":"","result":null}"#.utf8))
+        XCTAssertEqual(running.state, "running"); XCTAssertEqual(running.total, 300); XCTAssertNil(running.result)
+        let done = try client.decoder.decode(ScanStatus.self, from: Data(#"{"state":"done","stage":"","done":0,"total":0,"seconds":410,"error":"","result":{"emails_checked":5,"since":"2025-12-06","suggestions":[],"ai_check":{"model":"qwen3:4b","checked":3,"skipped":"","rejected":[{"date":"2026-11-30","sender":"Spotify","subject":"Start your free trial","kind":"promotion","reason":"An ad."}]}}}"#.utf8))
+        XCTAssertEqual(done.result?.emailsChecked, 5); XCTAssertEqual(done.result?.aiCheck?.rejected.count, 1)
+        let none = try client.decoder.decode(ScanStatus.self, from: Data(#"{"state":"none"}"#.utf8))
+        XCTAssertEqual(none.state, "none")
+    }
+    @MainActor func testSubscriptionTrialContract() throws {
+        let client = APIClient(address: APIClient.defaultAddress)
+        let json = #"{"id":2,"name":"Duolingo","cost":"12.99","billing_cycle":"monthly","category":"Education","next_payment":"2026-12-20","trial_ends":"2026-12-20","notes":null,"monthly_cost":"12.99","annual_cost":"155.88"}"#
+        XCTAssertEqual(try client.decoder.decode(Subscription.self, from: Data(json.utf8)).trialEnds, "2026-12-20")
+    }
     func testDateOnlyRoundTripDoesNotShiftDay() { for key in ["2026-01-31", "2028-02-29", "2026-12-31"] { XCTAssertEqual(Dates.key(Dates.parse(key)), key) } }
 }

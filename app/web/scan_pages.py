@@ -4,36 +4,32 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import date, timedelta
-from urllib.parse import urlsplit
+from datetime import date
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.api.scan import THROTTLED
+from app.api.scan import (APP_CALLBACK_SCHEME, CANCELLED, GOOGLE_NOT_SET_UP, NOT_FINISHED, THROTTLED,
+                          google_client, google_redirect_uri, redirect_problem, start_app_scan)
 from app.core.billing import CYCLES
 from app.db import get_db
-from app.deps import get_today, require_web_user
+from app.deps import LoginRequired, current_user, get_today, require_web_user
 from app.models import User
 from app.security import read_form, read_form_data
 from app.services import gmail_api, skipped_senders
 from app.services import subscriptions as service
-from app.services.scan_jobs import ScanJob
-from app.services.scan_review import ScanReview, review
+from app.services.scan_jobs import start_gmail_scan
+from app.services.scan_review import ScanReview
 from app.web.templating import flash, render
 
 router = APIRouter(prefix="/scan", include_in_schema=False)
 log = logging.getLogger(__name__)
 
-# Every Google scan reads the last year, thoroughly (about 7 minutes; see gmail_api.THOROUGH)
-SCAN_DAYS = 365
-GOOGLE_NOT_SET_UP = ("Sign in with Google is not set up. Put the OAuth client file from Google Cloud in "
-                     "instance/google_client.json (see the README).")
-
 
 def _google_client(request) -> gmail_api.GoogleClient | None:
-    return gmail_api.load_client(request.app.state.settings.google_client_file)
+    return google_client(request)
 
 
 def _scan_page(request, user, *, error=None, status_code=200):
@@ -61,15 +57,9 @@ async def google_start(request: Request, user: User = Depends(require_web_user))
         return _scan_page(request, user, error=GOOGLE_NOT_SET_UP, status_code=400)
     if request.app.state.scan_jobs.running(user.id):
         return RedirectResponse("/scan/progress", status_code=303)
-    redirect_uri = str(request.url_for("google_callback"))
-    if redirect_uri not in client.redirect_uris:
-        # Google only sends people back to addresses registered in Google Cloud
-        registered = client.redirect_uris[0] if client.redirect_uris else ""
-        home = "{0.scheme}://{0.netloc}".format(urlsplit(registered)) if registered else ""
-        hint = f"Open the app at {home} instead, or add" if home else "Add"
-        return _scan_page(request, user, status_code=400, error=(
-            f"Google sign-in is not allowed from this address. {hint} {redirect_uri} as an "
-            "authorized redirect URI of your OAuth client in Google Cloud."))
+    redirect_uri = google_redirect_uri(request)
+    if problem := redirect_problem(client, redirect_uri):
+        return _scan_page(request, user, status_code=400, error=problem)
     state = secrets.token_urlsafe(24)
     request.session["google_oauth"] = {"state": state}
     return RedirectResponse(gmail_api.authorization_url(client, redirect_uri, state), status_code=303)
@@ -77,18 +67,23 @@ async def google_start(request: Request, user: User = Depends(require_web_user))
 
 @router.get("/google/callback", name="google_callback", response_class=HTMLResponse)
 async def google_callback(request: Request, code: str = "", state: str = "", error: str = "",
-                          user: User = Depends(require_web_user), db: Session = Depends(get_db),
-                          today: date = Depends(get_today)):
+                          user: User | None = Depends(current_user), today: date = Depends(get_today)):
     """Google sends the user back here with a one-time code."""
+    app_user_id = request.app.state.google_app_signins.claim(state) if state else None
+    if app_user_id is not None:
+        # Started in the iPhone app (its sign-in sheet has no session cookie): start the scan
+        # for the user who began it and hand back to the app, which follows GET /api/scan/status
+        start_app_scan(request, app_user_id, code, error, today)
+        return RedirectResponse(f"{APP_CALLBACK_SCHEME}://gmail?{urlencode({'state': state})}", status_code=303)
+    if user is None:
+        raise LoginRequired(next_path=request.url.path)
     pending = request.session.pop("google_oauth", None)       # each sign-in can be used once
     if not isinstance(pending, dict) or not state or not secrets.compare_digest(state, str(pending.get("state", ""))):
         return _scan_page(request, user, status_code=400,
                           error="The Google sign-in could not be verified. Please start it again from this page.")
-    days = SCAN_DAYS
     if error or not code:
-        message = ("You cancelled the Google sign-in, so nothing was scanned." if error == "access_denied"
-                   else "Google sign-in did not finish. Please try again.")
-        return _scan_page(request, user, error=message, status_code=400)
+        return _scan_page(request, user, error=CANCELLED if error == "access_denied" else NOT_FINISHED,
+                          status_code=400)
     client = _google_client(request)
     if client is None:
         return _scan_page(request, user, error=GOOGLE_NOT_SET_UP, status_code=400)
@@ -96,35 +91,7 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
         return RedirectResponse("/scan/progress", status_code=303)
     if not request.app.state.scan_throttle.allow(user.id):
         return _scan_page(request, user, error=THROTTLED, status_code=429)
-    app, user_id, redirect_uri = request.app, user.id, str(request.url_for("google_callback"))
-    limits = gmail_api.THOROUGH
-
-    def work(job: ScanJob) -> None:
-        """Runs in the background: sign in with the code, read Gmail, review the emails.
-        The AI check starts on each email as soon as it is downloaded (Gmail's quota makes
-        downloading slow), so most answers are ready when the download is done."""
-        checker = app.state.ai_checker
-        early = None
-        try:
-            with app.state.session_factory() as session:
-                owner = session.get(User, user_id)
-                skip = skipped_senders.skip_set(session, owner)
-                early = checker.early(skip) if checker else None
-                messages, search = gmail_api.scan_gmail(client, code, redirect_uri, today - timedelta(days=days),
-                                                        today, skip, limits, job.stats,
-                                                        on_message=early.add if early else None)
-                job.result = review(session, owner, messages, today, days, checker, search, skip,
-                                    progress=job.stats, early=early)
-        except gmail_api.GmailError as problem:
-            job.error, job.status_code = str(problem), 400
-        except Exception:
-            log.exception("Gmail scan failed")
-            job.error, job.status_code = "The scan stopped unexpectedly. Please try again.", 500
-        finally:
-            if early is not None:
-                early.close()               # a failed scan: drop questions not asked yet
-
-    request.app.state.scan_jobs.start(user.id, ScanJob(days=days, detail="thorough"), work)
+    start_gmail_scan(request.app, user.id, client, code, google_redirect_uri(request), today)
     return RedirectResponse("/scan/progress", status_code=303)
 
 

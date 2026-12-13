@@ -38,11 +38,31 @@ def clean_category(text) -> str:
     return category
 
 
+def _decimal_point(text: str) -> str:
+    """Write a number with "." as the decimal point and no thousands separators.
+
+    Many countries write 15,49 for 15.49 (and Excel saves it that way there), so:
+      "1,299.50" -> "1299.50"   (US: comma groups thousands, dot is the decimal point)
+      "1.299,50" -> "1299.50"   (Europe: the other way round; the last one is the decimal point)
+      "15,49"    -> "15.49"     (a comma followed by 1 or 2 digits is a decimal comma)
+      "1,299"    -> "1299"      (followed by 3 digits: thousands)
+    """
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):            # 1.299,50
+            return text.replace(".", "").replace(",", ".")
+        return text.replace(",", "")                     # 1,299.50
+    if text.count(",") == 1:
+        whole, _, fraction = text.partition(",")
+        if fraction.isdigit() and len(fraction) <= 2:    # 15,49 or 15,5
+            return f"{whole}.{fraction}"
+    return text.replace(",", "")
+
+
 def parse_cost(value) -> Decimal:
     """A price greater than 0 with at most 2 decimal places, e.g. "12.99" -> Decimal("12.99")."""
     if isinstance(value, bool) or value is None:
         raise ValueError("Cost must be a number.")
-    text = str(value).strip().lstrip("$").replace(",", "")
+    text = _decimal_point(str(value).strip().lstrip("$").strip())
     try:
         cost = Decimal(text)
     except InvalidOperation:

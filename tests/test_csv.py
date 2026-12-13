@@ -2,6 +2,7 @@
 
 import csv
 import io
+from decimal import Decimal
 
 import pytest
 from conftest import TODAY
@@ -175,3 +176,12 @@ def test_export_then_import_into_another_account(db_session, user):
 def test_unknown_mode_is_rejected(db_session, user):
     with pytest.raises(ValueError):
         import_csv(db_session, user, HEADER, mode="replace")
+
+
+def test_decimal_commas_in_a_semicolon_file(db_session, user):
+    """Excel in many countries saves "15,49" with ; between columns: that is $15.49, not $1,549."""
+    text = "名称;价格;周期;下次扣款\nNetflix;15,49;每月;12/15/2026\nCloud;1.199,00;yearly;2027-01-10\n"
+    report = import_csv(db_session, user, text, dry_run=False)
+    assert report.counts["new"] == 2
+    costs = {s.name: s.cost for s in list_subscriptions(db_session, user)}
+    assert costs == {"Netflix": Decimal("15.49"), "Cloud": Decimal("1199.00")}

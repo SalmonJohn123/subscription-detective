@@ -25,19 +25,36 @@
   <li><strong>{{ result.suggestions | length }}</strong> subscription{{ '' if result.suggestions | length == 1 else 's' }}</li>
 </ol>
 {% if result.search and result.search.more_available %}
-<p class="muted small funnel-note">* Gmail found more matching emails than one scan can read (Gmail limits how much
-  an app may read per minute). Every known subscription service still got its own search; for a closer look at
-  other emails, scan a shorter period.</p>
+<p class="muted small funnel-note">* The scan sampled matching messages to stay within its limits.
+  Some subscriptions or changes may be missing.</p>
 {% endif %}
 {% if result.search %}
 <details class="small search-details">
   <summary>Gmail search details</summary>
-  <p class="muted">{{ result.search.searches }} searches. Known services whose own searches found email
-    (each one is then read, unless it repeats an email already read):</p>
+  <p class="muted">{{ result.search.searches }} search requests. Counts below show selected candidates
+    out of matches returned per search group. A message may match several groups.</p>
+  <ul>
+  {% for name, hits in result.search.route_hits.items() %}
+    <li>{{ name }} · {{ result.search.route_selected[name] }} / {{ hits }}</li>
+  {% endfor %}
+  </ul>
+  <p class="muted">Matches from individual service searches before sampling:</p>
   {% if result.search.by_service %}
   <p>{% for name, count in result.search.by_service | dictsort %}<span class="tag">{{ name }} {{ count }}</span> {% endfor %}</p>
   {% else %}
   <p>None of the known services sent matching email in this period.</p>
+  {% endif %}
+  {% if result.search.followups %}
+  <p class="muted">Follow-up searches the AI suggested after looking at what was found
+    ({{ result.search.followup_downloaded }} more email{{ '' if result.search.followup_downloaded == 1 else 's' }} read):</p>
+  <ul class="followups">
+    {% for f in result.search.followups %}
+    <li><strong>{{ f.sender or "any sender" }}</strong>: {{ f.words | join(", ") }}
+      <span class="muted">· {{ f.found }} new · {{ f.reason }}</span></li>
+    {% endfor %}
+  </ul>
+  {% elif result.search.followup_note %}
+  <p class="muted">{{ result.search.followup_note }}</p>
   {% endif %}
 </details>
 {% endif %}
@@ -144,8 +161,7 @@
                    "newsletter": "Newsletter", "other": "Not a subscription"} %}
 <details class="card ai-filtered" id="ai-filtered">
   <summary>Filtered out by the AI check ({{ result.ai.rejected | length }})</summary>
-  <p class="muted small">The rules thought these might be billing emails; the AI model thinks they are not
-    about a subscription. If one is wrong, <a href="/subscriptions/new">add it by hand</a>.</p>
+  <p class="muted small">The rules thought these might be billing emails; the model or local promotion filter excluded them. If one is wrong, <a href="/subscriptions/new">add it by hand</a>.</p>
   <ul class="ai-list">
     {% for r in result.ai.rejected %}
     <li>

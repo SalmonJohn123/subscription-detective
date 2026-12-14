@@ -26,7 +26,7 @@ from app.web.templating import flash, render
 router = APIRouter(prefix="/scan", include_in_schema=False)
 log = logging.getLogger(__name__)
 
-# Every Google scan reads the last year, thoroughly (about 7 minutes; see gmail_api.THOROUGH)
+# Every Google scan reads the last year, thoroughly (see gmail_api.THOROUGH for the request budget)
 SCAN_DAYS = 365
 GOOGLE_NOT_SET_UP = ("Sign in with Google is not set up. Put the OAuth client file from Google Cloud in "
                      "instance/google_client.json (see the README).")
@@ -105,8 +105,10 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
             with app.state.session_factory() as session:
                 owner = session.get(User, user_id)
                 skip = skipped_senders.skip_set(session, owner)
+                checker = app.state.ai_checker
                 messages, search = gmail_api.scan_gmail(client, code, redirect_uri, today - timedelta(days=days),
-                                                        today, skip, limits, job.stats)
+                                                        today, skip, limits, job.stats,
+                                                        planner=checker.plan_searches if checker else None)
                 job.result = review(session, owner, messages, today, days, app.state.ai_checker, search, skip,
                                     progress=job.stats)
         except gmail_api.GmailError as problem:

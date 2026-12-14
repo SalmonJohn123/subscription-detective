@@ -25,6 +25,7 @@ class ScanJob:
     detail: str                       # "standard" or "thorough"
     stats: SearchStats = field(default_factory=SearchStats)
     started: float = field(default_factory=time.monotonic)
+    finished_at: float | None = None
     finished: bool = False
     result: ScanReview | None = None
     error: str = ""
@@ -48,7 +49,7 @@ class ScanJobs:
     def get(self, user_id: int) -> ScanJob | None:
         with self._lock:
             job = self._jobs.get(user_id)
-            if job and job.finished and job.seconds > KEEP_MINUTES * 60:
+            if job and job.finished_at is not None and time.monotonic() - job.finished_at > KEEP_MINUTES * 60:
                 del self._jobs[user_id]
                 return None
             return job
@@ -65,6 +66,7 @@ class ScanJobs:
             try:
                 work(job)
             finally:
+                job.finished_at = time.monotonic()
                 job.finished = True
 
         self.runner(run)

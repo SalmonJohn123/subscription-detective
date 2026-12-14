@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 
 enum Palette {
@@ -111,4 +112,26 @@ extension View {
         padding(20).background(color, in: RoundedRectangle(cornerRadius: 24))
     }
     func screenBackground() -> some View { background(Palette.background.ignoresSafeArea()) }
+}
+
+/// A web page shown inside the app (Safari's in-app browser: its own address bar, Done button,
+/// share and "Open in Safari"). The page cannot read anything from the app.
+struct WebPage: Identifiable { let url: URL; var id: String { url.absoluteString } }
+struct InAppBrowser: UIViewControllerRepresentable {
+    let url: URL
+    var onDone: () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator(onDone: onDone) }
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let browser = SFSafariViewController(url: url)
+        browser.preferredControlTintColor = UIColor(Palette.ink)
+        browser.dismissButtonStyle = .done
+        browser.delegate = context.coordinator
+        return browser
+    }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        let onDone: () -> Void
+        init(onDone: @escaping () -> Void) { self.onDone = onDone }
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) { onDone() }
+    }
 }

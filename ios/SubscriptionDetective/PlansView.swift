@@ -79,13 +79,12 @@ struct PlansView: View {
 struct SubscriptionDetailView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     let subscription: Subscription
     @State private var editing = false
     @State private var deleting = false
     @State private var busy = false
     @State private var error: String?
-    @State private var destination: CancelDestination?
+    @State private var webPage: WebPage?
     var sub: Subscription { store.subscriptions.first(where: { $0.id == subscription.id }) ?? subscription }
     var body: some View {
         ScrollView {
@@ -110,9 +109,9 @@ struct SubscriptionDetailView: View {
                 Button("Edit subscription") { editing = true }.buttonStyle(PrimaryButton()).accessibilityIdentifier("editSubscription")
                 Button {
                     busy = true
-                    Task { do { destination = try await store.api.request("/api/subscriptions/\(sub.id)/cancel-link") } catch { self.error = error.localizedDescription; if (error as? APIError)?.status == 401 { store.handle(error) } }; busy = false }
+                    Task { do { let destination: CancelDestination = try await store.api.request("/api/subscriptions/\(sub.id)/cancel-link"); if ["https", "http"].contains(destination.url.scheme ?? "") { webPage = WebPage(url: destination.url) } } catch { self.error = error.localizedDescription; if (error as? APIError)?.status == 401 { store.handle(error) } }; busy = false }
                 } label: { Label("Manage with provider", systemImage: "arrow.up.right.square") }.disabled(busy)
-                Text("Open the provider’s website to change or cancel your plan. Removing it below only stops tracking it here.").font(.caption).multilineTextAlignment(.center).foregroundStyle(Palette.muted)
+                Text("Opens the provider’s website in the app to change or cancel your plan. Removing it below only stops tracking it here.").font(.caption).multilineTextAlignment(.center).foregroundStyle(Palette.muted)
                 Button("Remove from tracking", role: .destructive) { deleting = true }.disabled(busy).accessibilityIdentifier("removeSubscription")
             }.padding(24)
         }.screenBackground().foregroundStyle(Palette.ink).navigationTitle("Plan details").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
@@ -120,10 +119,7 @@ struct SubscriptionDetailView: View {
             .confirmationDialog("Remove \(sub.name) from tracking?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Remove plan", role: .destructive) { busy = true; Task { do { try await store.remove(sub); dismiss() } catch { self.error = error.localizedDescription }; busy = false } }
             } message: { Text("This deletes the record in the app and removes its future synced renewal events. It does not cancel billing with the provider.") }
-            .alert(destination?.official == true ? "Open provider website?" : "Find cancellation instructions?", isPresented: Binding(get: { destination != nil }, set: { if !$0 { destination = nil } })) {
-                Button("Open website") { if let url = destination?.url, ["https", "http"].contains(url.scheme ?? "") { openURL(url) }; destination = nil }
-                Button("Cancel", role: .cancel) { destination = nil }
-            } message: { Text(destination?.url.host ?? "") }
+            .fullScreenCover(item: $webPage) { page in InAppBrowser(url: page.url) { webPage = nil }.ignoresSafeArea() }
     }
     func detail(_ key: String, _ value: String) -> some View { HStack { Text(key).foregroundStyle(Palette.muted); Spacer(); Text(value).fontWeight(.medium) }.font(.subheadline) }
 }

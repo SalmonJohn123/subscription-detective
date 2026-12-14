@@ -52,7 +52,7 @@ struct CalendarView: View {
                 HStack { SectionTitle(title: selected.map(Dates.short) ?? "This month"); if selected != nil { Button("Show all") { selected = nil }.font(.caption) } }
                 if !loading, let calendar {
                     let visible = calendar.days.filter { selected == nil || $0.date == selected }
-                    if visible.isEmpty { EmptyCard(icon: "calendar.badge.checkmark", title: "A little breathing room", message: "No renewals scheduled for \(selected == nil ? "this month" : "this day").") }
+                    if visible.isEmpty { EmptyCard(icon: "calendar.badge.checkmark", title: "", message: "No renewals scheduled for \(selected == nil ? "this month" : "this day").") }
                     ForEach(visible) { day in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(Dates.label(day.date).uppercased()).font(.system(size: 10, weight: .medium)).tracking(1).foregroundStyle(Palette.muted)

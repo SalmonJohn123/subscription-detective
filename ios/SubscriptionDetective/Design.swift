@@ -71,7 +71,7 @@ struct EmptyCard: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 28, weight: .light)).padding(20).background(Palette.sage, in: Circle())
-            Text(title).font(.headline)
+            if !title.isEmpty { Text(title).font(.headline) }
             Text(message).font(.subheadline).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).padding(28).background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 24))
     }

@@ -140,7 +140,10 @@
           </td>
           <td class="small">
             {% set m = c.emails[0] %}
-            <div title="{{ m.subject }}" class="evidence">{{ m.subject }}</div>
+            <div title="{{ m.subject }}" class="evidence">
+              {% if m.link %}<a href="{{ m.link }}" target="_blank" rel="noopener noreferrer">{{ m.subject }}</a>
+              {% else %}{{ m.subject }}{% endif %}
+            </div>
             <div class="muted">{{ m.sender_name or m.sender_email }} · {{ m.date | nice_date }}</div>
             {% if c.emails | length > 1 %}<div class="muted">+ {{ c.emails | length - 1 }} more email{{ '' if c.emails | length == 2 else 's' }}</div>{% endif %}
           </td>

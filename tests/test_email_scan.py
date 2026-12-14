@@ -155,6 +155,20 @@ def test_cancelled_and_trial_kinds_are_kept():
     assert candidates["Duolingo"].next_payment == date(2026, 12, 8)
 
 
+def test_email_links():
+    from app.core.email_scan import apple_mail_link, gmail_link
+    assert gmail_link("abc+1@x.com", "me@gmail.com") == \
+        "https://mail.google.com/mail/u/?authuser=me%40gmail.com#search/rfc822msgid%3Aabc%2B1%40x.com"
+    assert gmail_link("abc@x.com") == "https://mail.google.com/mail/u/#search/rfc822msgid%3Aabc%40x.com"
+    assert gmail_link("") == "" and apple_mail_link("") == ""
+    assert apple_mail_link("abc@x.com") == "message://%3Cabc%40x.com%3E"
+
+
+def test_message_id_is_read():
+    raw = b"From: a@b.com\r\nSubject: Hi\r\nMessage-ID: <id-1@b.com>\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\n\r\nx"
+    assert parse_message(raw).message_id == "id-1@b.com"
+
+
 def test_traditional_chinese_renewal_notice():
     raw = E.make_email("Netflix <info@account.netflix.com>", "您的高級方案即將延續", "2026-09-28",
                        text="來信提醒您，高級方案將自動延續，您無需採取任何動作。\n您的方案\n高級\n每月 USD26.99")

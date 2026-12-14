@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import PaymentOut, SubscriptionCreate, SubscriptionOut, SubscriptionUpdate, SummaryOut
 from app.core import analytics
+from app.core.service_links import cancel_link
 from app.db import get_db
 from app.deps import category_lookup, get_today, require_api_user
 from app.models import Subscription, User
@@ -76,6 +77,19 @@ def update_subscription(subscription_id: int, body: SubscriptionUpdate,
     except service.DuplicateNameError as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
     return SubscriptionOut.from_model(sub)
+
+
+@router.get("/subscriptions/{subscription_id}/cancel-link")
+def subscription_cancel_link(subscription_id: int,
+                             user: User = Depends(require_api_user),
+                             db: Session = Depends(get_db)):
+    """Expose the same cancellation destination as the web UI to native clients.
+
+    This only returns a link; it does not cancel or delete the subscription.
+    """
+    sub = _get_owned(db, user, subscription_id)
+    link = cancel_link(sub.name)
+    return {"url": link.url, "official": link.official}
 
 
 @router.delete("/subscriptions/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)

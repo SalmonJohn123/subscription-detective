@@ -546,7 +546,7 @@ def test_scan_always_reads_a_year_thoroughly(alice, google, google_ready):
 def test_unexpected_failure_is_reported(alice, google, google_ready, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("boom")
-    monkeypatch.setattr("app.web.scan_pages.review", broken)
+    monkeypatch.setattr("app.services.scan_jobs.review", broken)
     state = sign_in(alice)
     page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
     assert page.status_code == 500 and "The scan stopped unexpectedly" in page.text
@@ -560,6 +560,140 @@ def test_finished_jobs_are_forgotten(monkeypatch):
     assert jobs.get(1) is job and job.finished
     monkeypatch.setattr(scan_jobs, "KEEP_MINUTES", -1)
     assert jobs.get(1) is None
+
+
+# ---------- The AI check starts while emails are still downloading ----------
+def test_each_email_is_handed_on_as_soon_as_it_is_downloaded(google):
+    arrived = []
+    messages = gmail_api.fetch_recent(TOKEN, date(2026, 11, 6), date(2026, 12, 6), on_message=arrived.append)
+    assert len(arrived) == len(messages) == 5
+    assert {m.subject for m in arrived} == {m.subject for m in messages}
+
+
+def test_scan_asks_the_ai_while_downloading_and_only_once(alice, app, google, google_ready, monkeypatch):
+    from app.services import ai_check
+    asked = []
+
+    def ollama(url, payload, timeout):
+        asked.append(payload["messages"][1]["content"].splitlines()[1])      # "Subject: ..."
+        answer = {"reason": "ok", "kind": "receipt", "is_subscription": True}
+        return {"message": {"role": "assistant", "content": json.dumps(answer)}}
+
+    monkeypatch.setattr(ai_check, "HTTP", ollama)
+    app.state.ai_checker = ai_check.AiChecker("http://ollama.test", "qwen3:4b")
+    early_calls = []
+    real_early = ai_check.AiChecker.early
+
+    def spy_early(self, skip=frozenset()):
+        answers = real_early(self, skip)
+        real_add = answers.add
+        answers.add = lambda msg: (early_calls.append(msg.subject), real_add(msg))
+        return answers
+
+    monkeypatch.setattr(ai_check.AiChecker, "early", spy_early)
+    state = sign_in(alice)
+    page = alice.get(f"/scan/google/callback?code=good-code&state={state}")
+    assert page.status_code == 200 and "Netflix" in page.text
+    assert len(early_calls) == 5                          # every downloaded email went to the AI check at once
+    assert len(asked) == len(set(asked))                  # and no email was asked about twice
+
+
+# ---------- Sign in with Google from the iPhone app ----------
+def app_start(client):
+    response = client.post("/api/scan/google/start")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["callback_scheme"] == "subscriptiondetective"
+    return parse_qs(urlsplit(data["auth_url"]).query)
+
+
+def test_app_google_status(alice, app, tmp_path):
+    assert alice.get("/api/scan/google").json() == {"ready": False, "redirect_uri": CALLBACK}
+    app.state.settings.google_client_file = write_client(tmp_path / "google_client.json")
+    assert alice.get("/api/scan/google").json()["ready"] is True
+
+
+def test_app_scan_runs_in_the_background(alice, make_client, google, google_ready, db_session):
+    assert alice.get("/api/scan/status").json()["state"] == "none"
+    query = app_start(alice)
+    assert query["redirect_uri"] == [CALLBACK] and query["scope"] == [gmail_api.SCOPE]
+    state = query["state"][0]
+
+    # Google sends the sign-in sheet back; it has none of the app's cookies
+    back = make_client().get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    assert back.status_code == 303
+    assert back.headers["location"] == f"subscriptiondetective://gmail?state={state}"
+
+    status = alice.get("/api/scan/status").json()               # the test runner finished it at once
+    assert status["state"] == "done" and status["error"] == ""
+    names = {s["name"] for s in status["result"]["suggestions"]}
+    assert {"Netflix", "Spotify", "Duolingo", "Hulu"} <= names
+    netflix = next(s for s in status["result"]["suggestions"] if s["name"] == "Netflix")
+    assert netflix["emails"][0]["link"].startswith("https://mail.google.com/")
+    assert google.calls[-1][:3] == ("POST", gmail_api.REVOKE_URL, {"token": TOKEN})
+    assert db_session.query(Subscription).count() == 0
+    assert alice.get("/api/scan/status").json()["state"] == "done"   # asking again is safe
+    # the state works only once
+    again = make_client().get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    assert again.headers["location"].startswith("/login")
+
+
+def test_app_status_while_running(alice, app, make_client, google, google_ready):
+    queued = []
+    app.state.scan_jobs.runner = queued.append                    # don't run it yet
+    state = app_start(alice)["state"][0]
+    make_client().get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    status = alice.get("/api/scan/status").json()
+    assert status["state"] == "running" and status["stage"] and status["result"] is None
+    assert alice.post("/api/scan/google/start").status_code == 409    # one scan at a time
+    queued.pop()()
+    assert alice.get("/api/scan/status").json()["state"] == "done"
+
+
+def test_app_scan_belongs_to_the_user_who_started_it(alice, make_client, google, google_ready):
+    state = app_start(alice)["state"][0]
+    bob = make_client()
+    bob.post("/api/auth/register", json={"username": "bob", "password": "secret-pass-123"})
+    bob.get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)   # bob's browser
+    assert bob.get("/api/scan/status").json()["state"] == "none"
+    assert alice.get("/api/scan/status").json()["state"] == "done"
+
+
+def test_app_sign_in_cancelled_on_google(alice, make_client, google, google_ready):
+    state = app_start(alice)["state"][0]
+    back = make_client().get(f"/scan/google/callback?error=access_denied&state={state}", follow_redirects=False)
+    assert back.headers["location"].startswith("subscriptiondetective://gmail?")
+    status = alice.get("/api/scan/status").json()
+    assert status["state"] == "failed" and "cancelled" in status["error"]
+    assert google.calls == []
+
+
+def test_app_scan_is_throttled(alice, app, make_client, google, google_ready):
+    app.state.scan_throttle = ScanThrottle(limit=0)
+    state = app_start(alice)["state"][0]
+    make_client().get(f"/scan/google/callback?code=good-code&state={state}", follow_redirects=False)
+    status = alice.get("/api/scan/status").json()
+    assert status["state"] == "failed" and "Too many" in status["error"] and google.calls == []
+
+
+def test_app_sign_in_not_set_up_or_signed_out(alice, make_client):
+    response = alice.post("/api/scan/google/start")
+    assert response.status_code == 400 and "google_client.json" in response.json()["detail"]
+    signed_out = make_client()
+    assert signed_out.post("/api/scan/google/start").status_code == 401
+    assert signed_out.get("/api/scan/status").status_code == 401
+
+
+def test_unknown_state_in_callback_still_needs_web_sign_in(make_client, google_ready):
+    response = make_client().get("/scan/google/callback?code=good-code&state=whatever", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/login")
+
+
+def test_web_results_link_to_each_email(alice, google, google_ready):
+    state = sign_in(alice)
+    page = alice.get(f"/scan/google/callback?code=good-code&state={state}").text
+    assert re.search(r'<a href="https://mail.google.com/mail/u/[^"]*#search/rfc822msgid%3A[^"]+" target="_blank" '
+                     r'rel="noopener noreferrer">Your Netflix payment receipt</a>', page)
 
 
 def test_completed_long_scan_can_still_be_read():
@@ -605,11 +739,13 @@ def test_followup_searches_find_what_the_first_search_missed(google):
         seen.extend(lines)
         return [("Apple receipts name the real service", "apple.com", ["calm"])]
 
-    stats = gmail_api.SearchStats()
-    messages = gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today, stats, planner=planner)
+    stats, arrived = gmail_api.SearchStats(), []
+    messages = gmail_api.fetch_recent(TOKEN, today - timedelta(days=365), today, stats, planner=planner,
+                                      on_message=arrived.append)
     assert any("Calm Premium" in m.body for m in messages)
     assert seen and seen[0].startswith("apple.com: Apple | Your receipt from Apple. #")
     assert stats.followups[0].found == 1 and stats.followup_downloaded == 1
+    assert any("Calm Premium" in m.body for m in arrived)      # follow-up emails reach the AI check early too
 
 
 def test_planner_failure_does_not_stop_the_scan(google):
@@ -628,7 +764,10 @@ class StubChecker:
     def plan_searches(self, lines):
         return [("Hulu may send more", "hulumail.com", ["cancelled"])]
 
-    def check(self, messages, progress=None):
+    def early(self, skip):
+        return None                     # no early questions: check() gets every email at the end
+
+    def check(self, messages, progress=None, early=None):
         from app.services.ai_check import CheckResult
         return CheckResult(model=self.model, kept=list(messages))
 

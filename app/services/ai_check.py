@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from app.core.email_scan import PAYMENT_PROCESSORS, SUBSCRIPTION_SIGNAL, MailMessage, detect, registered_domain, to_simplified
@@ -20,6 +22,7 @@ from app.core.email_scan import PAYMENT_PROCESSORS, SUBSCRIPTION_SIGNAL, MailMes
 BODY_CHARS = 1500               # the start of the email is enough and keeps the model fast
 REQUEST_TIMEOUT_SECONDS = 180   # the first request also loads the model (about a minute)
 TIME_BUDGET_SECONDS = None      # no overall limit: every email gets checked, however long it takes
+PARALLEL = 2                    # questions sent to Ollama at the same time
 
 SYSTEM_PROMPT = """Classify this email for a paid subscription tracker. Determine what ALREADY
 happened to the recipient. State the evidence in one sentence, then choose the kind.
@@ -185,6 +188,97 @@ def _error_text(error: urllib.error.HTTPError) -> str:
         return ""
 
 
+def _step(msg: MailMessage) -> str:
+    """What the check does with one email: "ask" (the rules found it), "rescue" (the rules
+    missed it but it talks about a subscription) or "keep" (pass it through)."""
+    if detect(msg) is not None:
+        return "ask"
+    if SUBSCRIPTION_SIGNAL.search(to_simplified(msg.subject + "\n" + msg.body[:6000])):
+        return "rescue"
+    return "keep"
+
+
+_TOO_LATE, _FAILED = object(), object()     # what a question returns when it was not asked
+
+
+class EarlyAnswers:
+    """Asks the model about emails as soon as they arrive, PARALLEL at a time.
+
+    A Gmail scan spends most of its time waiting for Gmail's per-minute quota, so the
+    questions are asked while the rest of the emails are still downloading, and
+    AiChecker.check() then mostly finds its answers ready. Each kind of email (see
+    _same_kind_key) is asked about once; after the time budget (if any) or the first error
+    nothing more is asked. Call close() when done (it cancels questions not sent yet)."""
+
+    def __init__(self, checker: "AiChecker", skip: frozenset[str] = frozenset()):
+        self.checker = checker
+        self.skip = skip
+        self.deadline = None if checker.time_budget is None else time.monotonic() + checker.time_budget
+        self.error: AiCheckError | None = None
+        self._pool = ThreadPoolExecutor(max_workers=PARALLEL, thread_name_prefix="ai-check")
+        self._futures: dict[tuple[str, str], Future] = {}
+        self._rescues = 0
+        self._lock = threading.Lock()
+        self._first_answered = threading.Event()   # the first question goes alone: if Ollama is
+        self._first: tuple[str, str] | None = None  # not running, stop before sending more
+
+    def add(self, msg: MailMessage) -> None:
+        """A newly downloaded email: start asking about it if the check will need to."""
+        if registered_domain(msg.sender_email) in self.skip:
+            return                              # set aside before the check, never asked about
+        step = _step(msg)
+        if step == "rescue":
+            with self._lock:
+                if self._rescues >= MAX_RESCUES:
+                    return
+                self._rescues += 1
+        if step in ("ask", "rescue"):
+            self.submit(msg)
+
+    def submit(self, msg: MailMessage) -> bool:
+        """Queue a question (once per kind of email). False if it is not going to be asked."""
+        key = _same_kind_key(msg)
+        with self._lock:
+            if key in self._futures:
+                return True
+            if self.error is not None:
+                return False
+            if self._first is None:
+                self._first = key
+            try:
+                self._futures[key] = self._pool.submit(self._ask, msg, key == self._first)
+            except RuntimeError:                # closed
+                return False
+            return True
+
+    def _ask(self, msg: MailMessage, first: bool):
+        if not first:
+            self._first_answered.wait()
+        try:
+            if self.error is not None:
+                return _FAILED
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                return _TOO_LATE
+            try:
+                return self.checker.ask(msg)
+            except AiCheckError as problem:
+                with self._lock:
+                    self.error = self.error or problem
+                return _FAILED
+        finally:
+            if first:
+                self._first_answered.set()
+
+    def answer(self, msg: MailMessage):
+        """The answer for this kind of email (waits for it), _TOO_LATE, _FAILED, or None if never asked."""
+        future = self._futures.get(_same_kind_key(msg))
+        return None if future is None else future.result()
+
+    def close(self) -> None:
+        self._first_answered.set()              # never leave a worker waiting
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+
 class AiChecker:
     def __init__(self, url: str, model: str, time_budget: float | None = TIME_BUDGET_SECONDS):
         self.url = url.rstrip("/")
@@ -256,56 +350,65 @@ class AiChecker:
         except (KeyError, TypeError):
             return ""
 
-    def check(self, messages: list[MailMessage], progress=None) -> CheckResult:
-        """Review even priced renewals. An ad can quote both a price and billing date."""
+    def early(self, skip: frozenset[str] = frozenset()) -> EarlyAnswers:
+        """Start asking about emails while a scan is still downloading them (see EarlyAnswers)."""
+        return EarlyAnswers(self, skip)
+
+    def check(self, messages: list[MailMessage], progress=None, early: EarlyAnswers | None = None) -> CheckResult:
+        """Review even priced renewals. An ad can quote both a price and billing date.
+        Questions go out PARALLEL at a time. With `early`, many were asked while the emails
+        were downloading and their answers are ready."""
         result = CheckResult(model=self.model, kept=[])
-        answers: dict[tuple[str, str], tuple[bool, str, str]] = {}
-        deadline = None if self.time_budget is None else time.monotonic() + self.time_budget
-        plan = []
-        rescues = 0
-        for msg in messages:
-            finding = detect(msg)
-            if finding is not None:
-                plan.append((msg, "ask"))
-            elif rescues < MAX_RESCUES and SUBSCRIPTION_SIGNAL.search(to_simplified(msg.subject + "\n" + msg.body[:6000])):
-                plan.append((msg, "rescue"))
-                rescues += 1
-            else:
-                plan.append((msg, "keep"))
-        if progress is not None:
-            progress.start(f"AI check ({self.model})", len({_same_kind_key(m) for m, step in plan
-                                                            if step in ("ask", "rescue")}))
-        for msg, step in plan:
-            if step == "keep":
-                result.kept.append(msg)
-                continue
-            key = _same_kind_key(msg)
-            if key not in answers and not result.skipped:
-                if deadline is not None and time.monotonic() > deadline:
-                    result.skipped = "The AI check took too long, so the remaining emails were not checked."
-                else:
-                    try:
-                        answers[key] = self.ask(msg)
-                    except AiCheckError as problem:
-                        result.skipped = f"The AI check was skipped: {problem}"
+        own = early is None
+        early = early or EarlyAnswers(self)
+        try:
+            plan = []
+            rescues = 0
+            for msg in messages:
+                step = _step(msg)
+                if step == "rescue":
+                    if rescues >= MAX_RESCUES:
+                        step = "keep"
                     else:
+                        rescues += 1
+                plan.append((msg, step))
+            # Queue every question first (once per kind of email), then collect the answers in order
+            asked = {id(msg) for msg, step in plan if step in ("ask", "rescue") and early.submit(msg)}
+            if progress is not None:
+                progress.start(f"AI check ({self.model})", len({_same_kind_key(m) for m, _ in plan if id(m) in asked}))
+            answers: dict[tuple[str, str], tuple[bool, str, str]] = {}
+            for msg, step in plan:
+                if step == "keep":
+                    result.kept.append(msg)
+                    continue
+                key = _same_kind_key(msg)
+                if key not in answers and not result.skipped:
+                    answer = early.answer(msg) if id(msg) in asked else _FAILED
+                    if answer is _TOO_LATE:
+                        result.skipped = "The AI check took too long, so the remaining emails were not checked."
+                    elif answer is _FAILED or answer is None:
+                        result.skipped = f"The AI check was skipped: {early.error or 'the model was not asked.'}"
+                    else:
+                        answers[key] = answer
                         result.checked += 1
                         if progress is not None:
                             progress.done += 1
-            keep, kind, reason = answers.get(key, (True, "other", ""))
-            if kind != "promotion" and _offer_only(msg):
-                keep, kind = False, "promotion"
-                reason = "Invitation to sign up without a confirmed subscription event."
-            if step == "rescue":
-                result.kept.append(msg)
-                if keep and kind in RULE_KINDS:
-                    result.rescued[id(msg)] = RULE_KINDS[kind]
-            elif keep:
-                result.kept.append(msg)
-            else:
-                result.rejected.append(Rejected(msg, kind, reason))
-        return result
-
+                keep, kind, reason = answers.get(key, (True, "other", ""))
+                if kind != "promotion" and _offer_only(msg):
+                    keep, kind = False, "promotion"
+                    reason = "Invitation to sign up without a confirmed subscription event."
+                if step == "rescue":
+                    result.kept.append(msg)
+                    if keep and kind in RULE_KINDS:
+                        result.rescued[id(msg)] = RULE_KINDS[kind]
+                elif keep:
+                    result.kept.append(msg)
+                else:
+                    result.rejected.append(Rejected(msg, kind, reason))
+            return result
+        finally:
+            if own:
+                early.close()
 
 def make_checker(url: str | None, model: str) -> AiChecker | None:
     return AiChecker(url, model) if url else None

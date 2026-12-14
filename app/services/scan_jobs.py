@@ -8,15 +8,23 @@ after KEEP_MINUTES. Like the rest of the email scan, nothing is written to disk.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
+from app.models import User
+from app.services import gmail_api, skipped_senders
 from app.services.gmail_api import SearchStats
-from app.services.scan_review import ScanReview
+from app.services.scan_review import ScanReview, review
 
 KEEP_MINUTES = 30
+# Every Google scan reads the last year, thoroughly (see gmail_api.THOROUGH for the request budget)
+SCAN_DAYS = 365
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -78,3 +86,45 @@ class ScanJobs:
             if job and job.finished:
                 return self._jobs.pop(user_id)
             return None
+
+
+def start_gmail_scan(app, user_id: int, client: gmail_api.GoogleClient, code: str, redirect_uri: str,
+                     today: date) -> ScanJob:
+    """Start the background scan for a Google sign-in (the web page and the iPhone app both use it):
+    sign in with the code, read Gmail (with the AI model's follow-up searches), review the emails.
+    The AI check starts on each email as soon as it is downloaded (Gmail's quota makes
+    downloading slow), so most answers are ready when the download is done."""
+    days, limits = SCAN_DAYS, gmail_api.THOROUGH
+
+    def work(job: ScanJob) -> None:
+        checker = app.state.ai_checker
+        early = None
+        try:
+            with app.state.session_factory() as session:
+                owner = session.get(User, user_id)
+                skip = skipped_senders.skip_set(session, owner)
+                early = checker.early(skip) if checker else None
+                messages, search = gmail_api.scan_gmail(client, code, redirect_uri, today - timedelta(days=days),
+                                                        today, skip, limits, job.stats,
+                                                        planner=checker.plan_searches if checker else None,
+                                                        on_message=early.add if early else None)
+                job.result = review(session, owner, messages, today, days, checker, search, skip,
+                                    progress=job.stats, early=early)
+        except gmail_api.GmailError as problem:
+            job.error, job.status_code = str(problem), 400
+        except Exception:
+            log.exception("Gmail scan failed")
+            job.error, job.status_code = "The scan stopped unexpectedly. Please try again.", 500
+        finally:
+            if early is not None:
+                early.close()               # a failed scan: drop questions not asked yet
+
+    return app.state.scan_jobs.start(user_id, ScanJob(days=days, detail="thorough"), work)
+
+
+def fail_scan(app, user_id: int, message: str, status_code: int = 400) -> ScanJob:
+    """A scan that could not start (e.g. the sign-in was cancelled in the iPhone app): its
+    progress shows the problem, like a scan that failed."""
+    def work(job: ScanJob) -> None:
+        job.error, job.status_code = message, status_code
+    return app.state.scan_jobs.start(user_id, ScanJob(days=SCAN_DAYS, detail="thorough"), work)

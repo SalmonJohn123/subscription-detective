@@ -16,7 +16,7 @@ from app.core.email_scan import Candidate, MailMessage, registered_domain, scan
 from app.core.service_links import find_service
 from app.models import Subscription, User
 from app.services import subscriptions as service
-from app.services.ai_check import AiChecker, CheckResult
+from app.services.ai_check import AiChecker, CheckResult, EarlyAnswers
 from app.services.gmail_api import SearchStats
 
 
@@ -82,12 +82,14 @@ def _find_existing(subs: list[Subscription], name: str) -> Subscription | None:
 
 def review(db: Session, user: User, messages: list[MailMessage], today: date, days: int = 30,
            checker: AiChecker | None = None, search: SearchStats | None = None,
-           skip: frozenset[str] = frozenset(), progress: SearchStats | None = None) -> ScanReview:
+           skip: frozenset[str] = frozenset(), progress: SearchStats | None = None,
+           early: EarlyAnswers | None = None) -> ScanReview:
     """Emails from skipped senders are set aside first. With a checker, a local AI model
-    then removes emails that are not about a subscription (slow: call this from a worker thread)."""
+    then removes emails that are not about a subscription (slow: call this from a worker thread).
+    `early`: questions the checker already started asking while the emails were downloading."""
     skipped = [m for m in messages if registered_domain(m.sender_email) in skip]
     kept = [m for m in messages if registered_domain(m.sender_email) not in skip]
-    ai = checker.check(kept, progress) if checker else None
+    ai = checker.check(kept, progress, early) if checker else None
     subs = service.list_subscriptions(db, user)
     suggestions = []
     for candidate in scan(ai.kept if ai else kept, today, days, ai.rescued if ai else None):

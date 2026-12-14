@@ -1,5 +1,6 @@
 """Sample emails for the email-scan tests (all made up)."""
 
+import zlib
 from email.message import EmailMessage
 from email.utils import format_datetime
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ def make_email(sender: str, subject: str, sent: str, text: str = "", html: str =
     msg["To"] = "me@example.com"
     msg["Subject"] = subject
     msg["Date"] = format_datetime(datetime.fromisoformat(sent).replace(hour=9, tzinfo=timezone.utc))
+    msg["Message-ID"] = f"<{sent}.{zlib.crc32(subject.encode())}@mail.example.com>"
     if text:
         msg.set_content(text)
     if html:

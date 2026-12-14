@@ -21,18 +21,23 @@ import base64
 from collections import defaultdict, deque
 import json
 import re
+import secrets
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
-from app.core.email_scan import PAYMENT_PROCESSORS, SENDER_DOMAINS, MailMessage, parse_message, registered_domain
+from app.core.email_scan import (PAYMENT_PROCESSORS, SENDER_DOMAINS, MailMessage, gmail_link, parse_message,
+                                 registered_domain)
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -327,6 +332,42 @@ def load_client(path: Path | None) -> GoogleClient | None:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return client if client.client_id and client.client_secret else None
+
+
+class AppSignIns:
+    """Google sign-ins started from the iPhone app.
+
+    The app shows Google's page in a system sign-in sheet that has no session cookie, so
+    the web flow (which keeps the state in the session) cannot be used. Instead each state
+    is kept here with the user who started it: start -> Google -> /scan/google/callback
+    claims it (once, within TTL_SECONDS) and starts that user's background scan -> back to
+    the app, which follows the scan with GET /api/scan/status."""
+
+    TTL_SECONDS = 600
+
+    def __init__(self):
+        self._pending: dict[str, tuple[int, float]] = {}
+        self._lock = threading.Lock()
+
+    def _prune(self, now: float) -> None:
+        for state in [k for k, (_, created) in self._pending.items() if now - created > self.TTL_SECONDS]:
+            del self._pending[state]
+
+    def start(self, user_id: int) -> str:
+        state = "app-" + secrets.token_urlsafe(24)
+        with self._lock:
+            now = time.monotonic()
+            self._prune(now)
+            self._pending[state] = (user_id, now)
+        return state
+
+    def claim(self, state: str) -> int | None:
+        """Google came back: the user who started this sign-in in the app, or None
+        (not an app sign-in, already used, or expired)."""
+        with self._lock:
+            self._prune(time.monotonic())
+            pending = self._pending.pop(state, None)
+        return pending[0] if pending else None
 
 
 def authorization_url(client: GoogleClient, redirect_uri: str, state: str) -> str:
@@ -633,12 +674,19 @@ def _full_message(token: str, message_id: str) -> MailMessage | None:
         data = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
     except ValueError:
         return None
-    return parse_message(data)
+    message = parse_message(data)
+    if message:
+        # Gmail adds Delivered-To: the signed-in address, so the link opens the right account
+        headers = BytesParser(policy=policy.default).parsebytes(data, headersonly=True)
+        _, account = parseaddr(str(headers.get("Delivered-To", "") or ""))
+        message.link = (gmail_link(message.message_id, account)
+                        or f"https://mail.google.com/mail/u/0/#all/{urllib.parse.quote(message_id)}")
+    return message
 
 
 def fetch_recent(token: str, since: date, today: date | None = None, stats: SearchStats | None = None,
                  skip: frozenset[str] = frozenset(), limits: Limits | None = None,
-                 planner=None) -> list[MailMessage]:
+                 planner=None, on_message: Callable[[MailMessage], None] | None = None) -> list[MailMessage]:
     """Emails received since `since` that look like receipts / billing emails.
 
     1. Gmail searches by sender, subject, and specific phrases in independent queues.
@@ -646,9 +694,17 @@ def fetch_recent(token: str, since: date, today: date | None = None, stats: Sear
     3. Download the chosen emails whole (60 units each).
     4. With a planner (the local AI model), it looks at what was found and suggests up to
        8 more searches; their new emails are downloaded too (at most FOLLOWUP_DOWNLOADS).
-    Requests are paced to stay under Gmail's per-minute limit, so a big inbox takes longer."""
+    Requests are paced to stay under Gmail's per-minute limit, so a big inbox takes longer.
+    `on_message` is called with each email as soon as it is downloaded (the AI check starts
+    on it while the rest are still waiting for quota)."""
     stats = stats if stats is not None else SearchStats()
     limits = limits or standard_limits()
+
+    def download(token_: str, message_id: str) -> MailMessage | None:
+        message = _full_message(token_, message_id)
+        if message is not None and on_message is not None:
+            on_message(message)
+        return message
 
     def counted(fetch):
         def run(message_id):
@@ -673,16 +729,16 @@ def fetch_recent(token: str, since: date, today: date | None = None, stats: Sear
             ids = pick_emails(heads, limits.max_full, dates=dates, evidence=evidence)
             stats.more_available = True
         stats.start("Downloading emails", len(ids))
-        messages = [m for m in pool.map(counted(_full_message), ids) if m]
+        messages = [m for m in pool.map(counted(download), ids) if m]
         messages = [m for m in messages if registered_domain(m.sender_email) not in skip]
         if planner is not None:
-            messages += _follow_up(token, since, skip, planner, stats, pool, counted, set(ids),
+            messages += _follow_up(token, since, skip, planner, stats, pool, counted(download), set(ids),
                                    heads or [("", f"{m.sender_name} <{m.sender_email}>", m.subject) for m in messages])
     stats.downloaded = len(messages)
     return messages
 
 
-def _follow_up(token, since, skip, planner, stats, pool, counted, downloaded: set[str],
+def _follow_up(token, since, skip, planner, stats, pool, download, downloaded: set[str],
                heads: list[tuple[str, str, str]]) -> list[MailMessage]:
     """The "agent" step: the model reads what the first search found and suggests more searches."""
     stats.start("AI is planning follow-up searches")
@@ -702,7 +758,7 @@ def _follow_up(token, since, skip, planner, stats, pool, counted, downloaded: se
         fresh += found
         stats.done += 1
     stats.start("Downloading follow-up emails", len(fresh))
-    more = [m for m in pool.map(counted(_full_message), fresh) if m]
+    more = [m for m in pool.map(download, fresh) if m]
     more = [m for m in more if registered_domain(m.sender_email) not in skip]
     stats.followup_downloaded = len(more)
     return more
@@ -710,12 +766,13 @@ def _follow_up(token, since, skip, planner, stats, pool, counted, downloaded: se
 
 def scan_gmail(client: GoogleClient, code: str, redirect_uri: str, since: date,
                today: date | None = None, skip: frozenset[str] = frozenset(), limits: Limits | None = None,
-               stats: SearchStats | None = None, planner=None) -> tuple[list[MailMessage], SearchStats]:
+               stats: SearchStats | None = None, planner=None,
+               on_message: Callable[[MailMessage], None] | None = None) -> tuple[list[MailMessage], SearchStats]:
     """The whole visit: code -> token -> emails, then the token is revoked."""
     stats = stats if stats is not None else SearchStats()
     stats.start("Signing in to Gmail")
     token = exchange_code(client, code, redirect_uri)
     try:
-        return fetch_recent(token, since, today, stats, skip, limits, planner), stats
+        return fetch_recent(token, since, today, stats, skip, limits, planner, on_message), stats
     finally:
         revoke(token)

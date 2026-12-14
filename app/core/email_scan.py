@@ -22,6 +22,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from email import message_from_bytes, policy
 from email.utils import parseaddr, parsedate_to_datetime
+from urllib.parse import quote, urlencode
 from html.parser import HTMLParser
 
 from app.core.billing import nth_due_date, roll_forward
@@ -39,6 +40,23 @@ class MailMessage:
     sender_email: str
     date: date
     body: str
+    message_id: str = ""     # the email's Message-ID header, without < >
+    link: str = ""           # where the user can open this email (webmail), if known
+
+
+def gmail_link(message_id: str, account: str = "") -> str:
+    """A Gmail web link that opens one email, found by its Message-ID.
+    `account` picks the right Google account when several are signed in."""
+    if not message_id:
+        return ""
+    query = "?" + urlencode({"authuser": account}) if account else ""
+    return f"https://mail.google.com/mail/u/{query}#search/" + quote(f"rfc822msgid:{message_id}", safe="")
+
+
+def apple_mail_link(message_id: str) -> str:
+    """A message: link that opens the email in Apple Mail (iPhone, iPad, Mac),
+    if the account it was sent to is set up there."""
+    return "message://" + quote(f"<{message_id}>", safe="") if message_id else ""
 
 
 # ============================================================
@@ -89,6 +107,7 @@ def parse_message(raw: bytes) -> MailMessage | None:
         return None
     subject = " ".join(str(msg.get("Subject", "") or "").split())
     name, address = parseaddr(str(msg.get("From", "") or ""))
+    message_id = " ".join(str(msg.get("Message-ID", "") or "").split()).strip("<>")
     body = ""
     try:
         part = msg.get_body(preferencelist=("plain", "html"))
@@ -97,7 +116,8 @@ def parse_message(raw: bytes) -> MailMessage | None:
             body = html_to_text(content) if part.get_content_type() == "text/html" else content
     except Exception:
         body = ""
-    return MailMessage(subject, name.strip(), address.strip().lower(), sent, body[:MAX_BODY_CHARS])
+    return MailMessage(subject, name.strip(), address.strip().lower(), sent, body[:MAX_BODY_CHARS],
+                       message_id=message_id[:500])
 
 
 _MBOX_FROM_LINE = re.compile(rb"^From [^\r\n]*\r?\n", re.M)

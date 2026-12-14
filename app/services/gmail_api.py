@@ -18,7 +18,9 @@ no extra package to install.
 from __future__ import annotations
 
 import base64
+from collections import defaultdict, deque
 import json
+import re
 import secrets
 import threading
 import time
@@ -31,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from email import policy
 from email.parser import BytesParser
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
 from app.core.email_scan import (PAYMENT_PROCESSORS, SENDER_DOMAINS, MailMessage, gmail_link, parse_message,
@@ -58,10 +60,14 @@ PER_SERVICE_PROMOTIONS = 3   # ... plus this many from its Promotions tab (Gmail
 PER_SERVICE_LATEST = 3       # ... plus its newest emails whatever words they use (other languages, odd wording)
 WINDOW_DAYS = 30             # other emails are searched one 30-day stretch at a time ...
 GENERAL_BUDGET = 220         # ... sharing this many results between the stretches
-PROMOTIONS_LIMIT = 40        # Gmail's Promotions tab (mostly ads) is searched last, for this many
+PROMOTIONS_LIMIT = 40        # maximum extra matches from the Promotions tab
 MAX_LISTED = 300             # emails whose sender / subject are read at most
 MAX_FULL_EMAILS = 80         # whole emails downloaded at most
 MAX_EXCLUDED = 150           # skipped senders written into one search (keeps it a sane length)
+# Follow-up searches suggested by the local AI model after the first search
+FOLLOWUP_SEARCHES = 8
+FOLLOWUP_PER_SEARCH = 8
+FOLLOWUP_DOWNLOADS = 60
 # Known services that are not in SENDER_DOMAINS (they also send lots of non-subscription mail)
 EXTRA_SERVICE_DOMAINS = {"Amazon Prime": ("amazon.com",)}
 
@@ -74,6 +80,7 @@ SUBJECT_WORDS = (
     "subscription", "subscriptions", "subscribed", "membership", "premium", "plan", "renew", "renewal",
     "renews", "renewed", "trial", "cancel", "cancelled", "canceled", "cancellation", "receipt", "invoice",
     "payment", "charged", "billing", "bill", "price", "renewing", "expire", "expires", "expiring",
+    "expired", "receipts", "invoices", "billed", "autopay", "recurring", "reactivated",
     # Chinese, simplified and traditional (Gmail does not treat 续费 and 續費 as the same word)
     "订阅", "会员", "续费", "续订", "延续", "扣款", "账单", "支付", "付款", "收据", "试用", "取消",
     "訂閱", "會員", "續費", "續訂", "延續", "帳單", "賬單", "收據", "試用",
@@ -91,29 +98,57 @@ SERVICE_WORDS = (
 )
 
 
+# Search these across all tabs, including messages with an uninformative subject.
+# Never search for a bare "subscription" in unknown senders' footers.
+RECURRING_TERMS = (
+    "next billing date", "next renewal date", "next payment date", "recurring payment",
+    "recurring charge", "billing cycle", "billed annually", "annual subscription",
+    "subscription has been renewed", "membership renews", "will automatically renew",
+    "your trial ends", "subscription will renew", "your subscription renews",
+    "yearly subscription", "annual membership", "billed yearly", "annual renewal", "每年续费", "每年續費",
+    "自动续费", "自動續費", "下次扣款", "下次续费", "下次續費", "连续包月", "连续包年",
+)
+STATUS_TERMS = (
+    "subscription canceled", "subscription cancelled", "subscription has been canceled",
+    "subscription has been cancelled", "membership has been canceled", "membership has been cancelled",
+    "subscription has expired", "auto renewal disabled", "will not renew", "renewal failed",
+    "subscription payment failed", "subscription price change", "subscription refund",
+    "your membership will end", "renewal payment failed", "your subscription ends",
+    "subscription has been paused", "subscription was canceled", "subscription was cancelled",
+    "已取消订阅", "已取消訂閱", "取消自动续费", "取消自動續費", "续费失败", "續費失敗", "会员到期",
+)
+STRONG_SUBJECTS = (
+    "subscription", "subscriptions", "membership", "renewal", "renewed", "renews",
+    "recurring", "autopay", "trial", "auto-renewal", "订阅", "訂閱", "续费", "續費", "会员", "會員",
+)
+PLATFORMS = PAYMENT_PROCESSORS | {"apple.com", "google.com"}
+PLATFORM_TERMS = ("receipt", "invoice", "automatic payment", "billing agreement", "subscription",
+                  "order receipt", "recurring payment", "收据", "收據", "訂閱", "订阅")
+
+
 def _epoch(day: date) -> int:
     return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp())
 
 
 def search_query(since: date, *, until: date | None = None, senders: tuple[str, ...] = (),
-                 promotions: bool = False, exclude: tuple[str, ...] = (), words: bool = True) -> str:
-    """Billing words, optionally from some senders or before a date. Gmail sorts mail into
-    tabs with its own model; the Promotions tab is mostly ads.
-
-    Without senders the words must be in the subject: almost every newsletter says "manage
-    your subscription" at the bottom. With senders (a known service) the words may be
-    anywhere in the email, like Gmail's own search box: "Your Netflix account" says
-    "membership" only in the text. A sender alone is still not enough, because every
-    Uber Eats order comes from uber.com."""
+                 promotions: bool | None = False, exclude: tuple[str, ...] = (), words: bool = True,
+                 terms: tuple[str, ...] = (), subject_only: bool = False) -> str:
+    """Default to subject words for unknown senders. Explicit terms are app-owned,
+    quoted phrases. promotions=None searches all tabs for specific evidence."""
     parts = [f"after:{_epoch(since)}"]
     if until:
         parts.append(f"before:{_epoch(until)}")
-    parts += ["-in:chats", "-in:sent", "category:promotions" if promotions else "-category:promotions"]
+    parts += ["-in:chats", "-in:sent"]
+    if promotions is not None:
+        parts.append("category:promotions" if promotions else "-category:promotions")
     if senders:
         parts.append(f"from:({' OR '.join(senders)})")
     if exclude:                       # skipped senders (banks, ticket sellers, ...)
         parts.append(f"-from:({' OR '.join(exclude[:MAX_EXCLUDED])})")
-    if senders:
+    if terms:
+        group = " OR ".join(f'"{term}"' for term in terms)
+        parts.append(("subject:" if subject_only else "") + f"({group})")
+    elif senders:
         if words:
             parts.append(f"({' OR '.join(SERVICE_WORDS)})")
     else:
@@ -143,6 +178,68 @@ def time_windows(since: date, today: date) -> list[tuple[date, date | None]]:
         until = start
 
 
+_WORD = re.compile(r"^[^\W_][\w'-]{0,29}$")              # one word, any script; no spaces, colons, quotes
+_DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
+
+
+@dataclass
+class FollowUp:
+    """One extra search the AI model suggested, as it was actually run."""
+    reason: str
+    sender: str                   # a domain, or "" for any sender
+    words: tuple[str, ...]
+    query: str
+    found: int = 0                # emails it found that the first search had not downloaded
+
+
+def followup_searches(suggestions: list[tuple[str, str, list[str]]], since: date,
+                      skip: frozenset[str] = frozenset()) -> list[FollowUp]:
+    """Turn the model's suggestions into safe Gmail searches. The model only chooses a
+    sender domain and a few plain words; the search itself is built here, always limited to
+    the scan's period and never sent mail or chats. Anything else is dropped."""
+    out, queries = [], set()
+    for reason, sender, words in suggestions:
+        sender = sender.strip().lower().removeprefix("@")
+        if "@" in sender:
+            sender = sender.split("@")[-1]
+        if sender and (not _DOMAIN.match(sender) or len(sender) > 100):
+            continue
+        if sender:
+            sender = registered_domain("x@" + sender)
+            if sender in skip:
+                continue
+        clean = tuple(dict.fromkeys(w.strip().lower() for w in words if _WORD.match(w.strip()) and w.strip().lower() not in {"or", "and", "around"}))[:4]
+        if not clean or (not sender and len(clean) < 2):      # one word from anyone is far too wide
+            continue
+        parts = [f"after:{_epoch(since)}", "-in:chats", "-in:sent"]
+        if sender:
+            parts.append(f"from:({sender})")
+        elif skip:
+            parts.append(f"-from:({' OR '.join(sorted(skip)[:MAX_EXCLUDED])})")
+        # Without a sender, adding a second word must narrow the search.
+        joiner = " OR " if sender else " "
+        parts.append("(" + joiner.join(clean) + ")")
+        query = " ".join(parts)
+        if query not in queries:
+            queries.add(query)
+            out.append(FollowUp(reason, sender, clean, query))
+        if len(out) == FOLLOWUP_SEARCHES:
+            break
+    return out
+
+
+def summary_lines(heads: list[tuple[str, str, str]]) -> list[str]:
+    """What the first search found, one line per sender, for the model to plan from."""
+    by_sender: dict[str, list[str]] = {}
+    for _, sender, subject in heads:
+        name, address = parseaddr(sender)
+        domain = registered_domain(address or sender)
+        subjects = by_sender.setdefault(domain, [name] if name else [])
+        if len(subjects) < 3 and subject[:80] not in subjects:
+            subjects.append(subject[:80])
+    return [f"{domain}: " + " | ".join(parts) for domain, parts in by_sender.items()]
+
+
 @dataclass(frozen=True)
 class Limits:
     """How much one scan may read. More means a longer wait (Gmail's per-minute quota)."""
@@ -161,9 +258,9 @@ def standard_limits() -> Limits:
                   MAX_LISTED, MAX_FULL_EMAILS)
 
 
-# About 7 minutes for a year: 700 senders / subjects (14,000 units) + 300 whole emails (18,000)
-THOROUGH = Limits(per_service=12, per_service_promotions=6, per_service_latest=6, general_budget=520,
-                  promotions_limit=120, max_listed=700, max_full=300)
+# 58k units for metadata + raw messages at capacity, plus searches and follow-ups.
+THOROUGH = Limits(per_service=12, per_service_promotions=6, per_service_latest=6, general_budget=780,
+                  promotions_limit=130, max_listed=1400, max_full=500)
 
 
 @dataclass
@@ -175,6 +272,11 @@ class SearchStats:
     headers_read: int = 0
     downloaded: int = 0
     by_service: dict[str, int] = field(default_factory=dict)   # known service -> emails its searches found
+    route_hits: dict[str, int] = field(default_factory=dict)
+    route_selected: dict[str, int] = field(default_factory=dict)
+    followups: list[FollowUp] = field(default_factory=list)    # searches the AI model suggested
+    followup_note: str = ""       # why there were no follow-up searches, if something went wrong
+    followup_downloaded: int = 0
     stage: str = ""               # what it is doing now, for the progress page
     done: int = 0
     total: int = 0
@@ -391,93 +493,177 @@ def _search(token: str, query: str, limit: int, stats: SearchStats, cutoff_matte
     return ids[:limit]
 
 
+def _interleave(groups, weights=None):
+    """Take turns across queues, redistributing unused slots and skipping duplicate IDs."""
+    active = deque((iter(group), weight) for group, weight in
+                   zip(groups, weights or [1] * len(groups), strict=True))
+    seen = set()
+    while active:
+        items, weight = active.popleft()
+        taken = 0
+        for item in items:
+            if item not in seen:
+                seen.add(item)
+                yield item
+                taken += 1
+                if taken == weight:
+                    active.append((items, weight))
+                    break
+
+
 def _message_ids(token: str, since: date, today: date, stats: SearchStats,
-                 skip: frozenset[str] = frozenset(), limits: Limits | None = None) -> list[str]:
-    """Ids of likely emails. Searching is cheap, so it is split up and every part gets
-    its own share; otherwise the newest results (often one busy sender) take all the room:
-    1. each known subscription service: its newest emails with subscription words, a few from
-       the Promotions tab (Gmail puts some "your membership" and trial emails there), and
-       its very newest emails whatever words they use (other languages, unusual wording)
-    2. everything else, one 30-day stretch at a time, so older months get room too
-    3. the Promotions tab, if there is room left
-    Skipped senders are left out of 2 and 3 (and a skipped service gets no search)."""
+                 skip: frozenset[str] = frozenset(), limits: Limits | None = None,
+                 evidence: dict[str, set[str]] | None = None) -> list[str]:
+    """Share the header budget across routes, then across senders or months within each."""
     limits = limits or standard_limits()
     exclude = tuple(sorted(skip))
     windows = time_windows(since, today)
     per_window = max(10, limits.general_budget // len(windows))
-    window_queries = [search_query(after, until=before, exclude=exclude) for after, before in windows]
-    services = [(name, domains) for name, domains in service_domains().items() if not set(domains) <= skip]
+    services = {name: tuple(d for d in domains if d not in skip)
+                for name, domains in service_domains().items()}
 
-    def for_service(service: tuple[str, tuple[str, ...]]) -> list[str]:
-        name, domains = service
-        found = (_search(token, search_query(since, senders=domains), limits.per_service, stats, False)
-                 + _search(token, search_query(since, senders=domains, promotions=True),
-                           limits.per_service_promotions, stats, False)
-                 + _search(token, search_query(since, senders=domains, words=False),
-                           limits.per_service_latest, stats, False))
-        unique = list(dict.fromkeys(found))
-        if unique:
-            stats.by_service[name] = len(unique)
-        return unique
+    def service_search(pair):
+        name, domains = pair
+        ids = []
+        for promo, words, cap in [(False, True, limits.per_service),
+                                  (True, True, limits.per_service_promotions),
+                                  (False, False, limits.per_service_latest)]:
+            if cap:
+                query = search_query(since, senders=domains, promotions=promo, words=words)
+                ids.extend(_search(token, query, cap, stats, False))
+        return name, list(dict.fromkeys(ids))
 
-    # The first search runs alone: if Google refuses, stop before sending many at once
-    first = _search(token, window_queries[0], per_window, stats)
+    def window_search(window):
+        after, before = window
+
+        def query(terms=(), subject=False, promotions=None):
+            return search_query(after, until=before, exclude=exclude, terms=terms,
+                                subject_only=subject, promotions=promotions)
+
+        return {
+            "Subject": _search(token, query(promotions=False), per_window, stats),
+            "Subscription subjects": _search(token, query(STRONG_SUBJECTS, True), per_window // 2, stats),
+            "Renewal phrases": _search(token, query(RECURRING_TERMS), per_window // 2, stats),
+            "Status changes": _search(token, query(STATUS_TERMS), per_window // 2, stats),
+        }
+
+    def platform_search(domain):
+        # A burst of recent purchases must not bury older app subscriptions.
+        # Spread each platform's requests across the same windows as the subject search.
+        cap = max(4, per_window // 3)
+        batches = []
+        for after, before in windows:
+            query = search_query(after, until=before, senders=(domain,), promotions=None, terms=PLATFORM_TERMS)
+            batches.append(_search(token, query, cap, stats))
+        return list(_interleave(batches))
+
+    # Fail fast on auth or quota errors before scheduling concurrent requests.
+    months = [window_search(windows[0])]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        by_service = list(pool.map(for_service, services))
-        by_window = [first] + list(pool.map(lambda q: _search(token, q, per_window, stats), window_queries[1:]))
+        known = dict(pool.map(service_search, [(k, v) for k, v in services.items() if v]))
+        stats.by_service = {name: len(ids) for name, ids in known.items() if ids}
+        months.extend(pool.map(window_search, windows[1:]))
+        platforms = list(pool.map(platform_search, sorted(PLATFORMS - skip)))
 
-    ids, seen = [], set()
-    for found in by_service + by_window:
-        for message_id in found:
-            if message_id not in seen:
-                seen.add(message_id)
-                ids.append(message_id)
-    room = min(limits.promotions_limit, limits.max_listed - len(ids))
-    if room > 0:
-        for message_id in _search(token, search_query(since, promotions=True, exclude=exclude), room, stats):
-            if message_id not in seen:
-                seen.add(message_id)
-                ids.append(message_id)
-    if len(ids) > limits.max_listed:
+    routes = {"Known services": list(_interleave(list(known.values())))}
+    for name in months[0]:
+        routes[name] = list(_interleave([m[name] for m in months]))
+    routes["Billing platforms"] = list(_interleave(platforms))
+    routes["Promotions"] = (_search(token, search_query(since, promotions=True, exclude=exclude),
+                                     limits.promotions_limit, stats) if limits.promotions_limit else [])
+
+    # Attribute overlapping hits to every matching route for diagnostics and ranking.
+    weights = {"Known services": 5, "Subject": 3, "Subscription subjects": 3, "Renewal phrases": 3,
+               "Status changes": 2, "Billing platforms": 3, "Promotions": 1}
+    merged = list(_interleave(list(routes.values()), [weights[k] for k in routes]))
+    if len(merged) > limits.max_listed:
         stats.more_available = True
-    return ids[:limits.max_listed]
+    ids = merged[:limits.max_listed]
+    selected = set(ids)
+    for route, hits in routes.items():
+        matches = selected.intersection(hits)
+        stats.route_hits[route] = len(hits)
+        stats.route_selected[route] = len(matches)
+        if evidence is not None:
+            for mid in matches:
+                evidence.setdefault(mid, set()).add(route)
+    return ids
 
 
-def _sender_and_subject(token: str, message_id: str) -> tuple[str, str, str]:
-    query = urllib.parse.urlencode({"format": "metadata", "metadataHeaders": ["From", "Subject"]}, doseq=True)
+def _sender_and_subject(token: str, message_id: str) -> tuple[str, str, str, date | None]:
+    query = urllib.parse.urlencode({
+        "format": "metadata", "metadataHeaders": ["From", "Subject", "Date"],
+        "fields": "internalDate,payload(headers)",
+    }, doseq=True)
     reply = _call("GET", f"{GMAIL_URL}/messages/{urllib.parse.quote(message_id)}?{query}",
                   token=token, cost=COST_HEADERS)
     headers = {h.get("name", "").lower(): h.get("value", "") for h in reply.get("payload", {}).get("headers", [])}
-    return message_id, headers.get("from", ""), headers.get("subject", "")
+    try:
+        day = datetime.fromtimestamp(int(reply["internalDate"]) / 1000, timezone.utc).date()
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        try:
+            day = parsedate_to_datetime(headers.get("date", "")).date()
+        except (TypeError, ValueError, OverflowError):
+            day = None
+    return message_id, headers.get("from", ""), headers.get("subject", ""), day
 
 
-def pick_emails(heads: list[tuple[str, str, str]], limit: int | None = None) -> list[str]:
-    """Choose which emails to download from (id, sender, subject), in search order.
+_STATUS = re.compile(r"\b(?:cancelled|canceled|cancellation|expired|refunded|refund|failed|declined|paused)\b"
+                     r"|price (?:change|increase)|取消|退款|到期|失败|失敗", re.I)
+_RECURRING = re.compile(r"\b(?:subscriptions?|membership|renew\w*|recurring|trial|autopay|annual|yearly)\b"
+                        r"|订阅|訂閱|续费|續費|会员|會員|试用|試用", re.I)
+_RECEIPT = re.compile(r"\b(?:payments?|receipts?|invoices?|charged|paid|billing)\b|收据|收據|付款|扣款|账单|帳單", re.I)
+_REFERENCE = re.compile(r"#\d+|\b\d{4,}\b")
 
-    1. One email per kind of message: a service sends the same "Your receipt" every month
-       and one is enough. Numbers are ignored, so "Order #123" and "Order #456" match.
-    2. Senders take turns: first one email from every sender, then a second from each,
-       and so on. A sender with 500 emails gets no more turns than one with a single email.
-       Each kind of receipt from a payment service such as PayPal counts as its own sender,
-       since PayPal pays many different companies."""
+
+def pick_emails(heads: list[tuple[str, str, str]], limit: int | None = None, *,
+                dates: dict[str, date | None] | None = None,
+                evidence: dict[str, set[str]] | None = None) -> list[str]:
+    """Prefer distinct events and merchants. Keep cross-month evidence and avoid
+    collapsing platform receipts whose actual service is only visible in the body."""
     limit = MAX_FULL_EMAILS if limit is None else limit
-    seen, queues = set(), {}
-    for message_id, sender, subject in heads:
-        _, address = parseaddr(sender)
-        domain = registered_domain(address or sender)
-        key = (domain, " ".join("".join(ch for ch in subject.lower() if not ch.isdigit()).split()))
-        if key in seen:
-            continue
-        seen.add(key)
-        queues.setdefault(key if domain in PAYMENT_PROCESSORS else domain, []).append(message_id)
-    picked, turn = [], 0
-    while len(picked) < limit:
-        round_ = [queue[turn] for queue in queues.values() if turn < len(queue)]
-        if not round_:
-            break
-        picked += round_[:limit - len(picked)]
-        turn += 1
-    return picked
+    dates, evidence = dates or {}, evidence or {}
+    groups = defaultdict(list)
+    for mid, sender, subject in heads:
+        domain = registered_domain(parseaddr(sender)[1] or sender)
+        title = " ".join(_REFERENCE.sub("#", subject.casefold()).split())
+        groups[domain, title].append(mid)
+
+    # Keep each platform in its own rotation, even if all its receipts look identical.
+    primary, history, platforms, extras = (defaultdict(list) for _ in range(4))
+    for (domain, title), ids in groups.items():
+        ids.sort(key=lambda mid: dates.get(mid) or date.min, reverse=True)
+        months = set()
+        for index, mid in enumerate(ids):
+            routes = evidence.get(mid, set())
+            status = "Status changes" in routes or _STATUS.search(title)
+            recurring = "Renewal phrases" in routes or _RECURRING.search(title)
+            receipt = _RECEIPT.search(title) or "Billing platforms" in routes
+            priority = 0 if status else 1 if recurring else 2 if receipt else 3
+            day = dates.get(mid)
+            month = (day.year, day.month) if day else None
+            entry = (priority, -(day or date.min).toordinal(), mid)
+            if domain in PLATFORMS and (receipt or recurring or status):
+                platforms[domain].append(entry)
+            elif index == 0 or status:
+                primary[domain].append(entry)
+            elif (status or recurring or receipt) and month and month not in months and len(months) < 4:
+                history[domain].append(entry)
+            elif status or recurring or receipt:
+                extras[domain].append(entry)
+            months.add(month)
+
+    def rotate(queues):
+        for rows in queues.values():
+            rows.sort(key=lambda row: row[:2])
+        ordered = sorted(queues.values(), key=lambda rows: rows[0][:2])
+        return list(_interleave([[mid for _, _, mid in rows] for rows in ordered]))
+
+    # One first pass for varied evidence. Additional repeats fill otherwise unused slots.
+    picks = list(_interleave([rotate(primary), rotate(platforms), rotate(history)]))
+    if len(picks) < limit:
+        picks.extend(rotate(extras))
+    return list(dict.fromkeys(picks))[:limit]
 
 
 def _full_message(token: str, message_id: str) -> MailMessage | None:
@@ -500,12 +686,14 @@ def _full_message(token: str, message_id: str) -> MailMessage | None:
 
 def fetch_recent(token: str, since: date, today: date | None = None, stats: SearchStats | None = None,
                  skip: frozenset[str] = frozenset(), limits: Limits | None = None,
-                 on_message: Callable[[MailMessage], None] | None = None) -> list[MailMessage]:
+                 planner=None, on_message: Callable[[MailMessage], None] | None = None) -> list[MailMessage]:
     """Emails received since `since` that look like receipts / billing emails.
 
-    1. Gmail searches by subject words, in parts that each get a share (cheap).
-    2. If there are many, read just sender + subject; drop repeats; senders take turns (20 units each).
+    1. Gmail searches by sender, subject, and specific phrases in independent queues.
+    2. When needed, rank headers by evidence, sender and month (20 units each).
     3. Download the chosen emails whole (60 units each).
+    4. With a planner (the local AI model), it looks at what was found and suggests up to
+       8 more searches; their new emails are downloaded too (at most FOLLOWUP_DOWNLOADS).
     Requests are paced to stay under Gmail's per-minute limit, so a big inbox takes longer.
     `on_message` is called with each email as soon as it is downloaded (the AI check starts
     on it while the rest are still waiting for quota)."""
@@ -526,29 +714,65 @@ def fetch_recent(token: str, since: date, today: date | None = None, stats: Sear
         return run
 
     stats.start("Searching Gmail")
-    ids = _message_ids(token, since, today or date.today(), stats, skip, limits)
+    evidence = {}
+    ids = _message_ids(token, since, today or date.today(), stats, skip, limits, evidence)
     stats.listed = len(ids)
+    heads = []
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         if len(ids) > limits.max_full:
-            stats.start("Reading senders and subjects", len(ids))
-            heads = list(pool.map(counted(_sender_and_subject), ids))
-            stats.headers_read = len(heads)
-            ids = pick_emails(heads, limits.max_full)
+            stats.start("Reading senders, subjects and dates", len(ids))
+            rows = list(pool.map(counted(_sender_and_subject), ids))
+            heads = [(mid, sender, subject) for mid, sender, subject, _ in rows
+                     if registered_domain(parseaddr(sender)[1] or sender) not in skip]
+            dates = {mid: day for mid, _, _, day in rows}
+            stats.headers_read = len(rows)
+            ids = pick_emails(heads, limits.max_full, dates=dates, evidence=evidence)
+            stats.more_available = True
         stats.start("Downloading emails", len(ids))
         messages = [m for m in pool.map(counted(download), ids) if m]
+        messages = [m for m in messages if registered_domain(m.sender_email) not in skip]
+        if planner is not None:
+            messages += _follow_up(token, since, skip, planner, stats, pool, counted(download), set(ids),
+                                   heads or [("", f"{m.sender_name} <{m.sender_email}>", m.subject) for m in messages])
     stats.downloaded = len(messages)
     return messages
 
 
+def _follow_up(token, since, skip, planner, stats, pool, download, downloaded: set[str],
+               heads: list[tuple[str, str, str]]) -> list[MailMessage]:
+    """The "agent" step: the model reads what the first search found and suggests more searches."""
+    stats.start("AI is planning follow-up searches")
+    try:
+        suggestions = planner(summary_lines(heads))
+    except Exception as problem:            # the model is optional: never let it stop the scan
+        stats.followup_note = f"No follow-up searches: {problem}"
+        return []
+    stats.followups = followup_searches(suggestions, since, skip)
+    stats.start("Follow-up searches", len(stats.followups))
+    fresh: list[str] = []
+    for followup in stats.followups:
+        room = min(FOLLOWUP_PER_SEARCH, FOLLOWUP_DOWNLOADS - len(fresh))
+        hits = _search(token, followup.query, FOLLOWUP_PER_SEARCH * 3, stats, False) if room else []
+        found = [i for i in hits if i not in downloaded and i not in fresh][:room]
+        followup.found = len(found)
+        fresh += found
+        stats.done += 1
+    stats.start("Downloading follow-up emails", len(fresh))
+    more = [m for m in pool.map(download, fresh) if m]
+    more = [m for m in more if registered_domain(m.sender_email) not in skip]
+    stats.followup_downloaded = len(more)
+    return more
+
+
 def scan_gmail(client: GoogleClient, code: str, redirect_uri: str, since: date,
                today: date | None = None, skip: frozenset[str] = frozenset(), limits: Limits | None = None,
-               stats: SearchStats | None = None,
+               stats: SearchStats | None = None, planner=None,
                on_message: Callable[[MailMessage], None] | None = None) -> tuple[list[MailMessage], SearchStats]:
     """The whole visit: code -> token -> emails, then the token is revoked."""
     stats = stats if stats is not None else SearchStats()
     stats.start("Signing in to Gmail")
     token = exchange_code(client, code, redirect_uri)
     try:
-        return fetch_recent(token, since, today, stats, skip, limits, on_message), stats
+        return fetch_recent(token, since, today, stats, skip, limits, planner, on_message), stats
     finally:
         revoke(token)

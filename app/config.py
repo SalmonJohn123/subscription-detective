@@ -59,7 +59,7 @@ class Settings:
     # found. None = off (tests). The default address is this computer, so emails
     # never leave it.
     ollama_url: str | None = None
-    ollama_model: str = "qwen3:4b"
+    ollama_model: str = "qwen3:8b"
 
 
 def _ollama_url(value: str | None) -> str | None:
@@ -87,5 +87,5 @@ def load_settings() -> Settings:
         reminder_interval_minutes=int(os.environ.get("SD_REMINDER_INTERVAL_MINUTES") or 60),
         category_lookup=(os.environ.get("SD_CATEGORY_LOOKUP") or "on").strip().lower() not in ("0", "off", "no", "false"),
         ollama_url=_ollama_url(os.environ.get("SD_OLLAMA_URL")),
-        ollama_model=(os.environ.get("SD_OLLAMA_MODEL") or "qwen3:4b").strip(),
+        ollama_model=(os.environ.get("SD_OLLAMA_MODEL") or "qwen3:8b").strip(),
     )

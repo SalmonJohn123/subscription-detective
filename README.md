@@ -187,38 +187,25 @@ returns to the registered address. In Testing mode Google shows an "unverified a
 warning; that is expected for your own app.
 
 Gmail lets each user spend 6,000 quota units a minute: a search costs 5, reading an
-email's sender and subject 20, a whole email 60. Every scan looks at the last year,
-thoroughly: it searches on Gmail's side, reads at most 700 senders / subjects and
-downloads at most 300 whole emails, pacing its requests, so it takes about 7 minutes
-(the numbers are `gmail_api.THOROUGH`; a lighter `standard_limits()` is still in the
-code). Google scans run in the background:
-the page shows what it is doing ("Reading senders and subjects 240 of 700") and
-turns into the results when it is done, so a long scan never runs into a browser's
-time limit. The running scan is kept in memory only and forgotten once shown.
+email's headers 20, a whole email 60. The app paces requests at 5,000 units
+per minute. For the last year it selects up to 1,400 distinct IDs, reading headers
+only when there are more than 500 candidates. It downloads at most 500 full
+messages plus up to 60 new follow-up messages. At capacity allow about 13 minutes
+for Gmail, plus network delays and the local AI check. Results remain in memory
+until shown or for 30 minutes after the job finishes.
 
-The search looks for billing words in the subject ("receipt", "subscription",
-"renewal", ...); a known sender alone is not enough, because busy senders such as
-Uber Eats would fill the list with food orders. Searches are cheap, so the room is
-shared out instead of going to the newest emails:
+Searches share space across known services, 30-day windows of general and
+subscription-specific subjects, explicit renewal and status phrases across all
+tabs, billing platforms, and Promotions. Empty groups give their share to other
+searches. The results page reports overlapping matches and sampled IDs by group.
 
-1. every known subscription service (Netflix, Spotify, Amazon Prime, ...) gets its own
-   search and keeps its newest 6 emails, plus 3 from its Promotions tab (Gmail files
-   some membership and trial emails there). Here the words may be anywhere in the
-   email, like Gmail's own search box ("Welcome to Prime" says "membership" and "free
-   trial" only in the text), but only subscription words count (membership, trial,
-   renew, subscription, ...): "payment" or "cancel" appear in every Amazon order, and
-   the orders would take the service's few places. Its newest 3 emails are read too,
-   whatever words they use (another language, unusual wording);
-2. other emails are searched one 30-day stretch at a time, so older months get room too;
-3. Gmail's Promotions tab (mostly ads) is searched last, if there is room;
-4. when choosing what to download, repeats are dropped (the same subject apart from
-   numbers) and senders take turns: one email from every sender first, then a second
-   from each, and so on (each kind of PayPal receipt counts as its own sender).
-
-Under **Gmail search details** the results page lists how many emails each known
-service's searches found. The results page shows each step's count ("found by Gmail search → read → recognized
-by the rules → removed by the AI check → subscriptions") and says when Gmail found more
-than one scan can read.
+When the download limit matters, the app checks sender, title and date. It gives
+senders turns, favors status changes, keeps receipts from different months, and
+lets identical Apple, Google or payment processor receipts through because they
+can describe different products. Sampling is bounded and can still miss messages.
+With the [AI check](#ai-check) on, the model can propose up to eight follow-up
+searches. Without a specific sender all suggested words must match. With a sender
+any suggested word can match. All searches stay within the scan period.
 
 Chinese emails work in simplified and traditional characters: the search has both
 spellings (续费 / 續費, 订阅 / 訂閱, 延续 / 延續, ...), and the rules turn traditional
@@ -240,35 +227,36 @@ recurring paid subscription? Everything runs on your computer; no email is sent
 anywhere else.
 
 1. Install Ollama from [ollama.com](https://ollama.com/download) and start it.
-2. Download the model once (about 2.5 GB):
+2. Download the model once:
 
    ```
-   ollama pull qwen3:4b
+   ollama pull qwen3:8b
    ```
 
-3. Restart the server. The next scan's results say "AI check (qwen3:4b) looked at …".
+3. Restart the server. The next scan's results say "AI check (qwen3:8b) looked at …".
 
-Without Ollama the scan works as before and the results page says the AI check
-was skipped. To use another model set `SD_OLLAMA_MODEL` (for example `qwen3:8b`,
-more accurate and still fast on a graphics card); to switch the check off set
-`SD_OLLAMA_URL=off`. Similar emails (the same sender and subject apart from
-numbers) are asked about once, and the check gives up after 5 minutes and keeps
-the rest. It starts on each email as soon as Gmail has sent it, while the scan is
-still waiting for quota to download the others, and asks two questions at a time
-(the very first alone, so a stopped Ollama is noticed after one try). Most answers
-are ready when the download finishes, so the check adds little to the scan's time.
+If Ollama is unavailable, local rules still run and the page reports the missing check. To use another model set `SD_OLLAMA_MODEL` (for example `qwen3:4b`
+on smaller machines); to switch the check off set
+`SD_OLLAMA_URL=off`. The check reuses an answer only for matching model inputs
+(ignoring changing numbers outside billing platforms). It has no overall time
+limit. Each individual model request can take up
+to 3 minutes, including model loading. The check starts on each email as soon as
+Gmail has sent it, while the scan is still waiting for quota to download the
+others, and asks two questions at a time (the very first alone, so a stopped
+Ollama is noticed after one try). Most answers are ready when the download
+finishes, so the check adds little to the scan's time.
 
 How the rules and the model work together:
 
-- the rules found a price **and** a renewal date ("Renewal date: April 22, 2027 …
-  $7.49 per month"): kept without asking, because ads don't state those and a small
-  model sometimes gets such emails wrong;
-- the rules found something else: the model decides whether it stays;
+- the model checks every rule match, even if it includes a price and billing date.
+  It distinguishes confirmed account events from invitations and unrelated messages.
+  Explicit sales invitations without account evidence also have a local filter,
+  including when a model response is missing or malformed.
 - the rules found nothing, but the email talks about a subscription ("Notion Plus is
   now yours … your subscription"): the model is asked as well, and a "yes" turns it
   into a suggestion after all (at most 60 such emails per scan).
 
-The model sees the sender, the subject, the lines that mention a plan, price or date,
+The model sees the sender, the subject, lines about offers, plans, prices or dates,
 and then the start of the email; marketing emails tend to bury those facts.
 
 ## Reminder emails
@@ -465,4 +453,4 @@ instance/        local database and secret key (created on first run, not in Git
 | `SD_REMINDER_INTERVAL_MINUTES` | `60` | How often the server checks reminders (`0` = never) |
 | `SD_CATEGORY_LOOKUP` | `on` | Look unknown service names up on Wikidata (`off` = never) |
 | `SD_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama server for the email scan's AI check (`off` = no AI check) |
-| `SD_OLLAMA_MODEL` | `qwen3:4b` | Model the AI check uses |
+| `SD_OLLAMA_MODEL` | `qwen3:8b` | Model the AI check uses |

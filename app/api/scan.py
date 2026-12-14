@@ -167,7 +167,8 @@ def google_status(request: Request, user: User = Depends(require_api_user)):
 @router.post("/google/start", response_model=GoogleStartOut)
 def google_start(request: Request, user: User = Depends(require_api_user)):
     """Start Sign in with Google (read-only Gmail access) from an app. The scan reads the last
-    year of email in the background (about 7 minutes); follow it with GET /api/scan/status."""
+    year of email in the background (a large scan can take 13 minutes or longer); follow it
+    with GET /api/scan/status."""
     client = google_client(request)
     if client is None:
         raise HTTPException(status_code=400, detail=GOOGLE_NOT_SET_UP)

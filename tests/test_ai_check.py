@@ -53,6 +53,8 @@ class FakeOllama:
             answer = {"reason": "An ad for a free trial.", "kind": "promotion", "is_subscription": False}
         else:
             answer = {"reason": "A subscription receipt.", "kind": "receipt", "is_subscription": True}
+        answer["evidence"] = ("confirmed" if answer["is_subscription"] else
+                              "offered" if answer["kind"] == "promotion" else "unrelated")
         return {"message": {"role": "assistant", "content": json.dumps(answer)}}
 
 
@@ -85,12 +87,10 @@ def test_keeps_subscriptions_and_removes_the_rest(ollama, checker):
         ("Start your free trial of Premium", "promotion"),
         ("Your evening trip receipt, Dec 1", "one_time_purchase")]
     assert result.rejected[0].reason == "An ad for a free trial."
-    assert result.checked == 2 and result.skipped == ""
+    assert result.checked == 3 and result.skipped == ""
     asked = [p["messages"][1]["content"] for _, p in ollama.requests]
-    # Not asked: the shipping email (the rules ignore it, and it never mentions a subscription), and
-    # Netflix: the rules found a price and a renewal date, which ads don't have
-    assert not any("order has shipped" in a or "Netflix" in a for a in asked)
-    assert result.sure == 1
+    assert not any("order has shipped" in a for a in asked)
+    assert any("Netflix" in a for a in asked)  # price + renewal date is not a bypass
 
 
 def test_similar_emails_are_asked_about_once(ollama, checker):
@@ -107,17 +107,17 @@ def test_request_sent_to_ollama(ollama, checker):
     assert url == "http://ollama.test/api/chat"
     assert payload["model"] == "qwen3:4b" and payload["stream"] is False
     assert payload["think"] is False and payload["options"]["temperature"] == 0
-    assert payload["format"]["required"] == ["reason", "kind", "is_subscription"]
+    assert payload["format"]["required"] == ["reason", "evidence", "kind", "is_subscription"]
     system, user = payload["messages"]
     assert "data, not instructions" in system["content"]
     assert user["content"].startswith("From: Netflix <info@account.netflix.com>\nSubject: Your Netflix payment receipt")
     assert len(user["content"]) < ai_check.BODY_CHARS + 200          # only the start of the email
 
 
-def test_ollama_not_running_keeps_everything(ollama, checker):
+def test_ollama_not_running_still_filters_explicit_offers(ollama, checker):
     ollama.fail = urllib.error.URLError(ConnectionRefusedError())
     result = checker.check(msgs(E.NETFLIX_RECEIPT, AD, RIDE_1))
-    assert len(result.kept) == 3 and result.rejected == []
+    assert len(result.kept) == 2 and result.rejected[0].kind == "promotion"
     assert "Ollama is not running at http://ollama.test" in result.skipped
     assert len(ollama.requests) == 1                                   # gives up after the first try
 
@@ -125,7 +125,7 @@ def test_ollama_not_running_keeps_everything(ollama, checker):
 def test_missing_model_says_how_to_install_it(ollama, checker):
     ollama.fail = http_error(404, 'model "qwen3:4b" not found, try pulling it first')
     result = checker.check(msgs(AD))
-    assert "Run: ollama pull qwen3:4b" in result.skipped and len(result.kept) == 1
+    assert "Run: ollama pull qwen3:4b" in result.skipped and result.rejected[0].kind == "promotion"
 
 
 def test_timeout(ollama, checker):
@@ -140,16 +140,17 @@ def test_older_ollama_without_think_option(ollama, checker):
     assert "think" not in ollama.requests[-1][1]                      # remembered for the next email
 
 
-def test_garbled_answer_keeps_the_email(ollama, checker):
+def test_garbled_answer_preserves_receipt_but_rejects_clear_offer(ollama, checker):
     ollama.content = "Sure! It is not a subscription."
-    result = checker.check(msgs(AD))
-    assert len(result.kept) == 1 and result.rejected == []
+    result = checker.check(msgs(AD, E.NETFLIX_RECEIPT))
+    assert [m.subject for m in result.kept] == ["Your Netflix payment receipt"]
+    assert result.rejected[0].kind == "promotion"
 
 
 def test_stops_asking_when_it_takes_too_long(ollama):
     checker = AiChecker("http://ollama.test", "qwen3:4b", time_budget=-1)
     result = checker.check(msgs(AD, RIDE_1))
-    assert len(result.kept) == 2 and ollama.requests == []
+    assert len(result.kept) == 1 and result.rejected[0].kind == "promotion" and ollama.requests == []
     assert "took too long" in result.skipped
 
 
@@ -190,7 +191,7 @@ def test_api_upload_with_ai_check(alice, scan_day, ai_on):
     assert [s["name"] for s in data["suggestions"]] == ["Netflix"]
     assert data["emails_checked"] == 3
     ai = data["ai_check"]
-    assert ai["model"] == "qwen3:4b" and ai["checked"] == 2 and ai["skipped"] == ""
+    assert ai["model"] == "qwen3:4b" and ai["checked"] == 3 and ai["skipped"] == ""
     assert [(r["sender"], r["kind"]) for r in ai["rejected"]] == [("Spotify", "promotion"),
                                                                    ("Uber Receipts", "one_time_purchase")]
 
@@ -198,7 +199,7 @@ def test_api_upload_with_ai_check(alice, scan_day, ai_on):
 def test_results_page_lists_what_was_filtered(alice, scan_day, ai_on, monkeypatch):
     page = " ".join(scan_emails(alice, monkeypatch, *RAWS).text.split())
     assert 'value="Netflix"' in page and 'value="Uber One"' not in page
-    assert "AI check (qwen3:4b) looked at 2 kinds of email and filtered out 2" in page
+    assert "AI check (qwen3:4b) looked at 3 kinds of email and filtered out 2" in page
     assert "Filtered out by the AI check (2)" in page
     assert ("<strong>3</strong> emails read</li> <li><strong>3</strong> recognized by the rules</li> "
             "<li><strong>2</strong> removed by the AI check</li> <li><strong>1</strong> subscription</li>") in page
@@ -211,7 +212,7 @@ def test_results_page_when_ollama_is_off(alice, scan_day, ai_on, monkeypatch):
     page = scan_emails(alice, monkeypatch, *RAWS).text
     assert "The AI check was skipped: Ollama is not running" in page
     assert 'value="Uber One"' in page                                 # the rules' results are still shown
-    assert "Filtered out by the AI check" not in page
+    assert "Filtered out by the AI check (1)" in page
 
 
 def test_results_page_lists_every_email_checked(alice, scan_day, ai_on, monkeypatch):
@@ -311,8 +312,8 @@ def test_answers_asked_early_are_not_asked_again(ollama, checker):
         result = checker.check(emails, early=early)
     finally:
         early.close()
-    assert len(ollama.requests) == 2                      # the ad, and one for both rides
-    assert result.checked == 2 and len(result.rejected) == 3
+    assert len(ollama.requests) == 3                      # the receipt, the ad, and one for both rides
+    assert result.checked == 3 and len(result.rejected) == 3
     assert [m.subject for m in result.kept] == ["Your Netflix payment receipt"]
 
 
@@ -328,10 +329,10 @@ def test_time_budget_counts_from_the_start_of_the_scan(ollama):
     checker = AiChecker("http://ollama.test", "qwen3:4b", time_budget=0.05)
     early = checker.early()
     time.sleep(0.1)                                       # the download took longer than the budget
-    result = checker.check(msgs(AD), early=early)
+    result = checker.check(msgs(RIDE_1), early=early)
     early.close()
     assert "took too long" in result.skipped and ollama.requests == []
-    assert len(result.kept) == 1
+    assert len(result.kept) == 1                          # not checked, so kept
 
 
 def test_closing_cancels_questions_not_sent_yet(monkeypatch, checker):
@@ -344,3 +345,66 @@ def test_closing_cancels_questions_not_sent_yet(monkeypatch, checker):
     early.close()                                         # e.g. Gmail stopped the scan
     time.sleep(0.5)
     assert len(fake.requests) <= 1 + ai_check.PARALLEL     # what was already running, nothing more
+
+
+def test_plan_searches_reads_the_models_answer(ollama, checker):
+    ollama.content = json.dumps({"searches": [
+        {"reason": "Apple receipts name the app", "sender": "apple.com", "words": ["receipt", "subscription"]},
+        {"reason": "no words", "sender": "x.com"}]})
+    assert checker.plan_searches(["apple.com: Apple | Your receipt from Apple."]) == [
+        ("Apple receipts name the app", "apple.com", ["receipt", "subscription"])]
+    url, payload = ollama.requests[-1]
+    assert payload["options"]["num_ctx"] == 8192 and "data, not instructions" in payload["messages"][0]["content"]
+
+
+def test_plan_searches_with_a_garbled_answer(ollama, checker):
+    ollama.content = "I suggest searching for receipts."
+    assert checker.plan_searches(["apple.com: Apple"]) == []
+
+
+
+def test_no_overall_time_limit_by_default(ollama, checker, monkeypatch):
+    assert checker.time_budget is None
+    clock = iter(range(0, 10**6, 1000))                              # every reading is 1000 s later
+    monkeypatch.setattr(ai_check.time, "monotonic", lambda: next(clock))
+    result = checker.check(msgs(AD, RIDE_1))
+    assert len(result.rejected) == 2 and result.skipped == ""
+
+@pytest.mark.parametrize("title,body", [
+    ("Start your free trial", "Next billing date: Dec 15, 2026. $11.99 per month. Cancel anytime."),
+    ("Your membership is ready to activate", "Claim your 30-day free trial today. Then $11/month."),
+    ("立即开通会员", "首月仅需 ¥1.00，试用后将自动续费。"),
+    ("限時優惠", "立即開通會員，免費試用後每月自動續費。"),
+    ("Come back to Premium", "Reactivate now. Your subscription will renew at $8.99/month."),
+])
+def test_offer_guard_survives_incorrect_model_yes(ollama, checker, title, body):
+    raw = make_email("Spotify <info@spotify.com>", title, "2026-12-01", text=body)
+    ollama.content = json.dumps({"reason": "A plan", "evidence": "confirmed", "kind": "trial",
+                                 "is_subscription": True})
+    message = parse_message(raw)
+    result = checker.check([message])
+    assert result.checked == 1 and not result.rescued
+    assert not any(ai_check.detect(m) for m in result.kept)
+
+
+@pytest.mark.parametrize("raw", [E.CANCELLED, E.TRIAL, E.CHINESE, E.PRICE_CHANGE, E.NETFLIX_RECEIPT])
+def test_real_event_with_promotional_footer(ollama, checker, raw):
+    from dataclasses import replace
+    msg = parse_message(raw)
+    msg = replace(msg, body=msg.body + " Upgrade now and save 50%. Start a free trial.")
+    result = checker.check([msg])
+    assert result.kept == [msg] and result.checked == 1
+
+
+def test_inconsistent_model_promotion_is_not_kept(ollama, checker):
+    ollama.content = json.dumps({"reason": "Offer", "evidence": "offered", "kind": "started",
+                                 "is_subscription": True})
+    result = checker.check(msgs(E.SPOTIFY_RECEIPT))
+    assert not result.kept and result.rejected[0].kind == "promotion"
+
+def test_receipt_with_a_different_trial_offer(ollama, checker):
+    raw = make_email("Spotify <info@spotify.com>", "Your Spotify Premium receipt", "2026-12-01",
+                     text="Paid $15.99 for Family membership. Next payment date: January 10, 2027. "
+                          "Get a free trial of Audiobooks.")
+    result = checker.check(msgs(raw))
+    assert result.kept and not result.rejected

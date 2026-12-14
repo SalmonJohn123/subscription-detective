@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Inbox detective: Sign in with Google (read-only Gmail), then the server reads the last year of
-/// email in the background (about 7 minutes) while this screen shows how far it is.
+/// email in the background (a large scan can take 13 minutes or longer) while this screen shows how far it is.
 /// The scan keeps going on the server if this screen is closed; opening it again picks it up.
 struct ScanView: View {
     @EnvironmentObject var store: AppStore
@@ -53,7 +53,7 @@ struct ScanView: View {
             if google?.ready == false {
                 Text("Connect Gmail (Sign in with Google) isn't set up on your server yet: it needs instance/google_client.json. See the README.").font(.caption).foregroundStyle(Palette.muted)
             } else {
-                Text("Sign in with Google and allow read-only access. The server reads the last year of your email (about 7 minutes), then withdraws the access. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
+                Text("Sign in with Google and allow read-only access. The server reads the last year of your email (a large scan can take 13 minutes or longer), then withdraws the access. Only plans you review and save are added.").font(.caption).foregroundStyle(Palette.muted)
                 Button { connectGmail() } label: {
                     HStack { if signingIn { ProgressView() }; Text(signingIn ? "Waiting for Google…" : (result == nil ? "Connect Gmail" : "Scan again")) }
                 }.buttonStyle(PrimaryButton()).disabled(signingIn).accessibilityIdentifier("connectGmail")
@@ -65,7 +65,7 @@ struct ScanView: View {
             HStack { Text(status.stage.isEmpty ? "Starting" : status.stage).font(.headline); Spacer()
                 if status.total > 0 { Text("\(status.done) of \(status.total)").font(.caption.monospacedDigit()).foregroundStyle(Palette.muted) } }
             if status.total > 0 { ProgressView(value: Double(min(status.done, status.total)), total: Double(status.total)) } else { ProgressView().frame(maxWidth: .infinity) }
-            Text("Reading the last year of your email (about 7 minutes). Running for \(status.seconds / 60) min \(status.seconds % 60) s. Gmail limits how fast an app may read email, so most of the time is spent waiting. You can close this screen: the scan keeps going.").font(.caption).foregroundStyle(Palette.muted)
+            Text("Reading the last year of your email. Large scans can take 13 minutes or longer. Running for \(status.seconds / 60) min \(status.seconds % 60) s. Gmail limits how fast an app may read email, so most of the time is spent waiting. You can close this screen: the scan keeps going.").font(.caption).foregroundStyle(Palette.muted)
         }.card().accessibilityElement(children: .combine).accessibilityIdentifier("scanProgress")
     }
     @ViewBuilder private func resultsSection(_ result: ScanResult) -> some View {

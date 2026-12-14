@@ -21,7 +21,7 @@ from app.services.gmail_api import SearchStats
 from app.services.scan_review import ScanReview, review
 
 KEEP_MINUTES = 30
-# Every Google scan reads the last year, thoroughly (about 7 minutes; see gmail_api.THOROUGH)
+# Every Google scan reads the last year, thoroughly (see gmail_api.THOROUGH for the request budget)
 SCAN_DAYS = 365
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ class ScanJob:
     detail: str                       # "standard" or "thorough"
     stats: SearchStats = field(default_factory=SearchStats)
     started: float = field(default_factory=time.monotonic)
+    finished_at: float | None = None
     finished: bool = False
     result: ScanReview | None = None
     error: str = ""
@@ -56,7 +57,7 @@ class ScanJobs:
     def get(self, user_id: int) -> ScanJob | None:
         with self._lock:
             job = self._jobs.get(user_id)
-            if job and job.finished and job.seconds > KEEP_MINUTES * 60:
+            if job and job.finished_at is not None and time.monotonic() - job.finished_at > KEEP_MINUTES * 60:
                 del self._jobs[user_id]
                 return None
             return job
@@ -73,6 +74,7 @@ class ScanJobs:
             try:
                 work(job)
             finally:
+                job.finished_at = time.monotonic()
                 job.finished = True
 
         self.runner(run)
@@ -89,9 +91,9 @@ class ScanJobs:
 def start_gmail_scan(app, user_id: int, client: gmail_api.GoogleClient, code: str, redirect_uri: str,
                      today: date) -> ScanJob:
     """Start the background scan for a Google sign-in (the web page and the iPhone app both use it):
-    sign in with the code, read Gmail, review the emails. The AI check starts on each email as
-    soon as it is downloaded (Gmail's quota makes downloading slow), so most answers are ready
-    when the download is done."""
+    sign in with the code, read Gmail (with the AI model's follow-up searches), review the emails.
+    The AI check starts on each email as soon as it is downloaded (Gmail's quota makes
+    downloading slow), so most answers are ready when the download is done."""
     days, limits = SCAN_DAYS, gmail_api.THOROUGH
 
     def work(job: ScanJob) -> None:
@@ -104,6 +106,7 @@ def start_gmail_scan(app, user_id: int, client: gmail_api.GoogleClient, code: st
                 early = checker.early(skip) if checker else None
                 messages, search = gmail_api.scan_gmail(client, code, redirect_uri, today - timedelta(days=days),
                                                         today, skip, limits, job.stats,
+                                                        planner=checker.plan_searches if checker else None,
                                                         on_message=early.add if early else None)
                 job.result = review(session, owner, messages, today, days, checker, search, skip,
                                     progress=job.stats, early=early)

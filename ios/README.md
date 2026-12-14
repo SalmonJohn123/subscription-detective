@@ -59,7 +59,7 @@ This account contains fictional plans and is strictly for local preview. The see
 | Plans | Search, category filters, sorting, add/edit/delete, details, provider management link |
 | Calendar | Month navigation, per-day filtering, scheduled payments, direct Apple Calendar sync, `.ics` sharing |
 | Insights | Category donut chart, 12-month cash-flow bars, budget line, accessible data table |
-| Inbox detective | Connect Gmail (Sign in with Google, read-only Gmail API); the server reads the last year in the background (about 7 minutes) while the app shows progress, AI check summary, evidence with links to each email, individual confirmation before saving (scanned free trials are added as trials) |
+| Inbox detective | Connect Gmail (Sign in with Google, read-only Gmail API); the server reads the last year in the background (a large scan can take 13 minutes or longer, plus AI follow-up searches) while the app shows progress, AI check summary, evidence with links to each email, individual confirmation before saving (scanned free trials are added as trials) |
 | Notifications | Unread count, upcoming reminders, mark all read, subscription detail links |
 | Settings | Budget, email/reminder preferences, test email, CSV import preview/confirmation/export, sign out |
 

@@ -25,6 +25,20 @@ struct Subscription: Decodable, Identifiable {
     let monthlyCost: Money; let annualCost: Money
     var trialEnds: String? = nil         // a free trial: the day it ends and the first charge
 }
+extension Subscription {
+    /// Days until the free trial ends and the first charge (0 = today), or nil if it is not a
+    /// trial any more. Same rule as the server: on trial up to and including the end day.
+    func trialDaysLeft(today: Date = Date()) -> Int? {
+        guard let trialEnds else { return nil }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: today),
+                                           to: calendar.startOfDay(for: Dates.parse(trialEnds))).day ?? 0
+        return days >= 0 ? days : nil
+    }
+    static func trialCountdown(_ days: Int) -> String {
+        days == 0 ? "Trial ends today" : days == 1 ? "Trial ends tomorrow" : "Trial ends in \(days) days"
+    }
+}
 struct Payment: Decodable, Identifiable {
     let date: String; let subscriptionId: Int; let name: String; let amount: Money
     var id: String { "\(subscriptionId)-\(date)" }

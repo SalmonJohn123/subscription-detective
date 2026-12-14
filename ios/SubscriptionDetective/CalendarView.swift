@@ -57,7 +57,7 @@ struct CalendarView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(Dates.label(day.date).uppercased()).font(.system(size: 10, weight: .medium)).tracking(1).foregroundStyle(Palette.muted)
                             ForEach(day.payments) { payment in
-                                if let sub = store.subscriptions.first(where: { $0.id == payment.subscriptionId }) { NavigationLink { SubscriptionDetailView(subscription: sub) } label: { PaymentRow(payment: payment) }.buttonStyle(.plain) }
+                                if let sub = store.subscriptions.first(where: { $0.id == payment.subscriptionId }) { NavigationLink { SubscriptionDetailView(subscription: sub) } label: { PaymentRow(payment: payment, subscription: sub) }.buttonStyle(.plain) }
                             }
                         }
                     }

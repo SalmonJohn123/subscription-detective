@@ -51,7 +51,7 @@ struct HomeView: View {
                     HStack { SectionTitle(title: "Coming up next"); Button("See all") { store.selectedTab = 2 }.font(.system(size: 12)) }
                     if let payments = store.summary?.upcoming, !payments.isEmpty {
                         VStack(spacing: 0) { ForEach(Array(payments.prefix(4))) { payment in
-                            if let sub = store.subscriptions.first(where: { $0.id == payment.subscriptionId }) { NavigationLink { SubscriptionDetailView(subscription: sub) } label: { PaymentRow(payment: payment) }.buttonStyle(.plain) }
+                            if let sub = store.subscriptions.first(where: { $0.id == payment.subscriptionId }) { NavigationLink { SubscriptionDetailView(subscription: sub) } label: { PaymentRow(payment: payment, subscription: sub) }.buttonStyle(.plain) }
                         } }
                     } else { EmptyCard(icon: "sparkles", title: "A fresh start", message: "Add your first plan or scan your emails to see upcoming renewals here.") }
                 }

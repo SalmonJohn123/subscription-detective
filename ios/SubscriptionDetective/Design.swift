@@ -7,6 +7,9 @@ enum Palette {
     static let lime = Color(red: 0.84, green: 1, blue: 0.40)
     static let sage = Color(red: 0.89, green: 0.92, blue: 0.82)
     static let line = Color(red: 0.85, green: 0.88, blue: 0.83)
+    static let trial = Color(red: 0.99, green: 0.89, blue: 0.74)        // free-trial cards
+    static let trialInk = Color(red: 0.62, green: 0.33, blue: 0.05)     // free-trial text and badge
+    static let urgent = Color(red: 0.75, green: 0.18, blue: 0.13)       // a trial that ends within 3 days
     static let colors: [Color] = [ink, Color(red: 0.50, green: 0.64, blue: 0.40), Color(red: 0.73, green: 0.79, blue: 0.44), Color(red: 0.90, green: 0.66, blue: 0.43), Color(red: 0.59, green: 0.64, blue: 0.76)]
 }
 struct PrimaryButton: ButtonStyle {
@@ -53,6 +56,16 @@ struct SectionTitle: View {
         }.foregroundStyle(Palette.ink)
     }
 }
+/// The "FREE TRIAL" tag on a plan, so trials stand out from paid plans.
+struct TrialBadge: View {
+    var body: some View {
+        Label("FREE TRIAL", systemImage: "gift.fill").font(.system(size: 10, weight: .bold)).tracking(0.8)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .foregroundStyle(.white).background(Palette.trialInk, in: Capsule())
+            .lineLimit(1).fixedSize()           // never wrap: next to a long name, the name gives way
+            .accessibilityLabel("Free trial")
+    }
+}
 struct EmptyCard: View {
     let icon: String; let title: String; let message: String
     var body: some View {
@@ -75,12 +88,18 @@ struct ErrorMessage: View {
 }
 struct PaymentRow: View {
     let payment: Payment
+    var subscription: Subscription? = nil      // to mark the first charge after a free trial
+    var firstChargeAfterTrial: Bool { subscription?.trialDaysLeft() != nil && subscription?.trialEnds == payment.date }
     var body: some View {
         HStack(spacing: 13) {
             BrandIcon(name: payment.name)
             VStack(alignment: .leading, spacing: 5) {
                 Text(payment.name).font(.system(size: 16, weight: .semibold))
-                Text(Dates.short(payment.date)).font(.system(size: 13)).foregroundStyle(Palette.muted)
+                if firstChargeAfterTrial {
+                    HStack(spacing: 8) { TrialBadge(); Text("Charges \(Dates.short(payment.date))").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.trialInk).lineLimit(1).minimumScaleFactor(0.8) }
+                } else {
+                    Text(Dates.short(payment.date)).font(.system(size: 13)).foregroundStyle(Palette.muted)
+                }
             }
             Spacer()
             Text(payment.amount.formatted).font(.system(size: 17, weight: .medium)).monospacedDigit()

@@ -47,5 +47,14 @@ final class ContractTests: XCTestCase {
         let json = #"{"id":2,"name":"Duolingo","cost":"12.99","billing_cycle":"monthly","category":"Education","next_payment":"2026-12-20","trial_ends":"2026-12-20","notes":null,"monthly_cost":"12.99","annual_cost":"155.88"}"#
         XCTAssertEqual(try client.decoder.decode(Subscription.self, from: Data(json.utf8)).trialEnds, "2026-12-20")
     }
+    @MainActor func testTrialDaysLeft() throws {
+        let client = APIClient(address: APIClient.defaultAddress)
+        let json = #"{"id":2,"name":"Duolingo","cost":"12.99","billing_cycle":"monthly","category":"Education","next_payment":"2026-12-20","trial_ends":"2026-12-20","notes":null,"monthly_cost":"12.99","annual_cost":"155.88"}"#
+        let sub = try client.decoder.decode(Subscription.self, from: Data(json.utf8))
+        XCTAssertEqual(sub.trialDaysLeft(today: Dates.parse("2026-12-14")), 6)
+        XCTAssertEqual(sub.trialDaysLeft(today: Dates.parse("2026-12-20")), 0)        // still a trial on its last day
+        XCTAssertNil(sub.trialDaysLeft(today: Dates.parse("2026-12-21")))             // over: a paid plan now
+        XCTAssertEqual(Subscription.trialCountdown(1), "Trial ends tomorrow")
+    }
     func testDateOnlyRoundTripDoesNotShiftDay() { for key in ["2026-01-31", "2028-02-29", "2026-12-31"] { XCTAssertEqual(Dates.key(Dates.parse(key)), key) } }
 }

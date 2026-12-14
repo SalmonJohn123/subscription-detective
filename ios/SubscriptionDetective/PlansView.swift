@@ -15,6 +15,11 @@ struct PlansView: View {
             return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
     }
+    /// Plans still in their free trial, the one ending first at the top
+    var trials: [Subscription] {
+        filtered.filter { $0.trialDaysLeft() != nil }.sorted { ($0.trialDaysLeft() ?? 0) < ($1.trialDaysLeft() ?? 0) }
+    }
+    var paid: [Subscription] { filtered.filter { $0.trialDaysLeft() == nil } }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -25,22 +30,50 @@ struct PlansView: View {
                 }
                 HStack { Image(systemName: "magnifyingglass"); TextField("Find a subscription", text: $query).accessibilityIdentifier("searchPlans") }.padding(15).background(.white, in: RoundedRectangle(cornerRadius: 16))
                 ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { ForEach(categories, id: \.self) { item in Button(item) { category = item }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 10).background(category == item ? Palette.ink : Palette.sage.opacity(0.5), in: Capsule()).foregroundStyle(category == item ? .white : Palette.ink) } } }
-                HStack { Text("\(filtered.count) PLANS").font(.system(size: 10, weight: .semibold)).tracking(1.5).foregroundStyle(Palette.muted); Spacer(); Menu { Picker("Sort", selection: $sort) { Text("Name").tag("Name"); Text("Monthly cost").tag("Cost"); Text("Next renewal").tag("Renewal") } } label: { Label(sort, systemImage: "arrow.up.arrow.down").font(.caption) } }
+                if !trials.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) { Image(systemName: "gift.fill"); Text("FREE TRIALS · \(trials.count)").font(.system(size: 10, weight: .semibold)).tracking(1.5) }.font(.caption).foregroundStyle(Palette.trialInk)
+                        Text("Cancel before the trial ends if you don't want to pay.").font(.caption).foregroundStyle(Palette.muted)
+                        ForEach(trials) { sub in planLink(sub) }
+                    }.accessibilityElement(children: .contain).accessibilityIdentifier("trialsSection")
+                }
+                HStack { Text("\(paid.count) \(trials.isEmpty ? "" : "PAID ")PLAN\(paid.count == 1 ? "" : "S")").font(.system(size: 10, weight: .semibold)).tracking(1.5).foregroundStyle(Palette.muted); Spacer(); Menu { Picker("Sort", selection: $sort) { Text("Name").tag("Name"); Text("Monthly cost").tag("Cost"); Text("Next renewal").tag("Renewal") } } label: { Label(sort, systemImage: "arrow.up.arrow.down").font(.caption) } }
                 if filtered.isEmpty { EmptyCard(icon: "square.stack", title: query.isEmpty ? "Make your first connection" : "No matching plans", message: query.isEmpty ? "Add a subscription to start seeing where your money goes." : "Try another name or category.") }
                 LazyVStack(spacing: 12) {
-                    ForEach(filtered) { sub in
-                        NavigationLink { SubscriptionDetailView(subscription: sub) } label: {
-                            VStack(alignment: .leading, spacing: 15) {
-                                HStack(spacing: 12) { BrandIcon(name: sub.name); VStack(alignment: .leading, spacing: 5) { Text(sub.name).font(.system(size: 17, weight: .semibold)); Text(sub.category).font(.caption).foregroundStyle(Palette.muted) }; Spacer(); VStack(alignment: .trailing, spacing: 5) { Text(sub.cost.formatted).font(.system(size: 18, weight: .semibold)); Text(sub.billingCycle).font(.caption).foregroundStyle(Palette.muted) } }
-                                Divider().overlay(Palette.line)
-                                HStack { Label("Renews \(Dates.short(store.renewal(for: sub)))", systemImage: "arrow.trianglehead.2.clockwise.rotate.90").font(.caption); Spacer(); Image(systemName: "arrow.up.right").font(.caption) }.foregroundStyle(Palette.muted)
-                            }.card()
-                        }.buttonStyle(.plain).accessibilityIdentifier("plan-\(sub.name)")
-                    }
+                    ForEach(paid) { sub in planLink(sub) }
                 }
                 Button { scan = true } label: { Label("Find subscriptions in your inbox", systemImage: "viewfinder") }.buttonStyle(PrimaryButton()).padding(.bottom, 20)
             }.padding(24)
         }.refreshable { await store.refresh() }.sheet(isPresented: $add) { SubscriptionEditor() }.sheet(isPresented: $scan) { ScanView() }
+    }
+    func planLink(_ sub: Subscription) -> some View {
+        let trialDays = sub.trialDaysLeft()
+        return NavigationLink { SubscriptionDetailView(subscription: sub) } label: {
+            VStack(alignment: .leading, spacing: 15) {
+                HStack(spacing: 12) {
+                    BrandIcon(name: sub.name)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(sub.name).font(.system(size: 17, weight: .semibold))
+                        if trialDays != nil { TrialBadge() } else { Text(sub.category).font(.caption).foregroundStyle(Palette.muted) }
+                    }.layoutPriority(1)
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 5) {
+                        Text(sub.cost.formatted).font(.system(size: 18, weight: .semibold))
+                        Text(trialDays != nil ? "after trial" : sub.billingCycle).font(.caption).foregroundStyle(Palette.muted)
+                    }
+                }
+                Divider().overlay(Palette.line)
+                HStack {
+                    if let trialDays, let ends = sub.trialEnds {
+                        Label("\(Subscription.trialCountdown(trialDays)) · first charge \(Dates.short(ends))", systemImage: "hourglass")
+                            .font(.caption.weight(.semibold)).foregroundStyle(trialDays <= 3 ? Palette.urgent : Palette.trialInk)
+                    } else {
+                        Label("Renews \(Dates.short(store.renewal(for: sub)))", systemImage: "arrow.trianglehead.2.clockwise.rotate.90").font(.caption).foregroundStyle(Palette.muted)
+                    }
+                    Spacer(); Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(Palette.muted)
+                }
+            }.card(trialDays != nil ? Palette.trial : .white.opacity(0.75))
+        }.buttonStyle(.plain).accessibilityIdentifier("plan-\(sub.name)")
     }
 }
 struct SubscriptionDetailView: View {
@@ -58,10 +91,17 @@ struct SubscriptionDetailView: View {
         ScrollView {
             VStack(spacing: 24) {
                 BrandIcon(name: sub.name, size: 78).padding(.top, 24)
-                VStack(spacing: 8) { Text(sub.name).font(.largeTitle.bold()); Text(sub.category).font(.subheadline).foregroundStyle(Palette.muted) }
-                VStack(spacing: 8) { Text(sub.cost.formatted).font(.system(size: 48, weight: .medium, design: .rounded)).tracking(-2); Text("Billed \(sub.billingCycle)").foregroundStyle(Palette.muted) }.frame(maxWidth: .infinity).card(Palette.sage)
+                VStack(spacing: 8) { Text(sub.name).font(.largeTitle.bold()); Text(sub.category).font(.subheadline).foregroundStyle(Palette.muted); if sub.trialDaysLeft() != nil { TrialBadge() } }
+                if let days = sub.trialDaysLeft(), let ends = sub.trialEnds {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(Subscription.trialCountdown(days), systemImage: "hourglass").font(.headline).foregroundStyle(days <= 3 ? Palette.urgent : Palette.trialInk)
+                        Text("Free until \(Dates.label(ends)). Then \(sub.cost.formatted) is charged \(sub.billingCycle). Cancel before then if you don't want to pay.").font(.subheadline)
+                    }.frame(maxWidth: .infinity, alignment: .leading).card(Palette.trial).accessibilityIdentifier("trialNotice")
+                }
+                VStack(spacing: 8) { Text(sub.cost.formatted).font(.system(size: 48, weight: .medium, design: .rounded)).tracking(-2); Text(sub.trialDaysLeft() != nil ? "Billed \(sub.billingCycle) after the trial" : "Billed \(sub.billingCycle)").foregroundStyle(Palette.muted) }.frame(maxWidth: .infinity).card(Palette.sage)
                 VStack(spacing: 18) {
-                    detail("Next renewal", Dates.label(store.renewal(for: sub)))
+                    if let ends = sub.trialEnds, sub.trialDaysLeft() != nil { detail("Trial ends (first charge)", Dates.label(ends)) }
+                    else { detail("Next renewal", Dates.label(store.renewal(for: sub))) }
                     Divider(); detail("Monthly equivalent", sub.monthlyCost.formatted)
                     Divider(); detail("Annual equivalent", sub.annualCost.formatted)
                     if let notes = sub.notes, !notes.isEmpty { Divider(); VStack(alignment: .leading, spacing: 8) { Text("Notes").font(.caption).foregroundStyle(Palette.muted); Text(notes).frame(maxWidth: .infinity, alignment: .leading) } }
